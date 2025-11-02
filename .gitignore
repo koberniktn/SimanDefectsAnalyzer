@@ -4,3 +4,8 @@ __pycache__/
 history
 run
 *.gdbm3.db
+/Ga3Fe
+/xyz
+/test
+*.pkl
+
