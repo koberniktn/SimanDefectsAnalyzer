@@ -68,19 +68,30 @@ sp_pack = {'KSPACING': 0.3, 'NPAR':None,'ISTART':None,'NELM':None,'PREC':None,'A
            'ISMEAR':0, 'SIGMA':0.1,'LPLANE':None, 'LREAL':'.FALSE.', 'EDIFF': 1.e-7, **pot_pack}
 
 dos_pack = {'ISMEAR': -5, 'ISYM': 2, 'ICHARG': 11, 'NSW': 0, 
-             'LREAL': '.FALSE.', 'LCHARG': '.FALSE.', 'KSPACING': 0.15}
+             'LREAL': '.FALSE.', 'LCHARG': '.FALSE.', 'KSPACING': 0.15, 'KGAMMA': '.TRUE.'}
+
+# ion_relax_packet_new = {
+#     'NSW': 40,     
+#     'add_nbands': 1.5,      
+#     'EDIFFG': -0.025,    
+#     'EDIFF': 1e-4,      
+#     'ISIF': 2,
+#     'IBRION': 2,         
+#     'POTIM': 0.5,       
+#     'ISYM': 0,          
+#     'LREAL': 'Auto',
+#     'KSPACING': 0.3   
+# }
 
 ion_relax_packet_new = {
     'NSW': 40,     
-    'add_nbands': 1.5,      
     'EDIFFG': -0.025,    
     'EDIFF': 1e-4,      
     'ISIF': 2,
     'IBRION': 2,         
     'POTIM': 0.5,       
     'ISYM': 0,          
-    'LREAL': 'Auto',
-    'KSPASING': 0.3   
+    'LREAL': 'Auto',  
 }
 
 # '0' - single point
@@ -112,6 +123,7 @@ user_vasp_sets = [
 ('0_al', '0_lm', {'ALGO':'All', 'TIME': 0.1} ),
 
 ('relax_sur', '4',  surface_pack, 'over'),
-('relax', 'static', ion_relax_packet_new),
+
 ('sp', 'static', sp_pack),
+('relax_new', 'sp', ion_relax_packet_new),
 ('dos', 'sp', dos_pack),]
