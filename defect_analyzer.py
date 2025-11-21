@@ -45,6 +45,7 @@ class SimanDefectsAnalyzer():
         self.dielectric = None
 
         self.primitive_bulk_dos_filename = ''
+        self.supercell_bulk_sp_filename = ''
 
 
     def siman_runner(self, base_dir, setlist, structures_dict):
@@ -333,14 +334,14 @@ class SimanDefectsAnalyzer():
                                     shutil.copy2(file_path, output_folder + '/OUTCAR')
             
             if f'{self.st_name}_bulk_supercell' in calculated_structures:
-                self.supercell_bulk_dos_filename = f'{self.input_defects_folder}/{self.st_name}_bulk_supercell/vasp_ncl/vasprun.xml'
+                self.supercell_bulk_sp_filename = f'{self.input_defects_folder}/{self.st_name}_bulk_supercell/vasp_ncl/vasprun.xml'
     
 
     def find_main_phase(self):
         from siman import header
-        header.PATH2PROJECT = header.PATH2PROJECT + self.st_name + '/'
-        header.PATH2SHELVE_DBSUP = f'{self.siman_dir_phases}/calc.gdbm3'
-        header.PATH2SHELVE_DB = f'{self.siman_dir_phases}/only_calc.gdbm3'
+        # header.PATH2PROJECT = header.PATH2PROJECT + self.st_name + '/'
+        # header.PATH2SHELVE_DBSUP = f'{self.siman_dir_phases}/calc.gdbm3'
+        # header.PATH2SHELVE_DB = f'{self.siman_dir_phases}/only_calc.gdbm3'
 
         from siman.header import db
         from pymatgen.io.vasp import Poscar
@@ -984,7 +985,8 @@ class SimanDefectsAnalyzer():
                     dp.defect_dict[name + '_0'] = defect_entry
 
         for charge in ['-1', '+1']:
-            name = f'Li3P_clean_{charge}'
+            name = f'{self.st_name}_clean_{charge}'
+            print(name)
             if name in self.calculated_defects:
                 defect_entry = _create_defect_entry(
                     name=name,
@@ -993,7 +995,7 @@ class SimanDefectsAnalyzer():
                     site=self.defect_gen.defects['vacancies'][0].structure.sites[0],
                     multiplicity=1,
                     element_changes={},
-                    defect_vasprun_path=f'{self.siman_dir_defets}/Li3P_clean_{charge}/Li3P_clean_{charge}.sp/1.vasprun.xml',
+                    defect_vasprun_path=f'{self.siman_dir_defets}/{self.st_name}_clean_{charge}/{self.st_name}_clean_{charge}.sp/1.vasprun.xml',
                     charge_state=charge,
                     defect_structure=bulk_supercell,
                     equivalent_sites=[self.defect_gen.defects['vacancies'][0].structure.sites[0]],
