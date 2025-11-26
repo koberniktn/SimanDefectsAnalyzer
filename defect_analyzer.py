@@ -2,7 +2,6 @@ class SimanDefectsAnalyzer():
     def __init__(self, st_name, api_key, 
                  energy_threshold_for_defects=1.5,
                  siman_config='/Users/irinabrodyagina/Desktop/defectes/simanrc.py',
-                 root_dir='/Users/irinabrodyagina/Desktop/defectes',
                  phases_dir='phases/',
                  defects_dir='defects/'):
         import os
@@ -10,6 +9,7 @@ class SimanDefectsAnalyzer():
         self.st_name = st_name
         self.siman_config = siman_config
         self.api_key = api_key
+        self.siman_dir_bulk = os.path.join(f'{self.st_name}/bulk','siman_calc')
         self.siman_dir_phases = os.path.join(f'{self.st_name}/{phases_dir}','siman_calc')
         self.siman_dir_defets = os.path.join(f'{self.st_name}/{defects_dir}','siman_calc')
 
@@ -61,6 +61,8 @@ class SimanDefectsAnalyzer():
 
         from siman import header
         header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
+        header.PATH2SHELVE_DBSUP = f'{base_dir}/calc.gdbm3'
+        header.PATH2SHELVE_DB = f'{base_dir}/only_calc.gdbm3'
 
         for calc_name, st_dict in structures_dict.items():
             folder = f'{base_dir}/{calc_name}'
@@ -117,11 +119,15 @@ class SimanDefectsAnalyzer():
             st_siman = self.main_phase['siman_structure'].get_primitive_cell() # по комментам в doped нужен dos примитивной
             # проверила - от того примитивная ячейка или суперячейка в dos, результат sevennent_farmation_energies не меняется
             structures_dict[calc_name] = {'st_siman': st_siman, 'params':{}}
-            self.siman_runner(base_dir=self.siman_dir_defets, setlist=setlist, structures_dict=structures_dict)
+            self.siman_runner(base_dir=self.siman_dir_bulk, setlist=setlist, structures_dict=structures_dict)
 
         if settype == 'dos':
             from siman.calc_manage import res_loop
             from siman import header
+
+            header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
+            header.PATH2SHELVE_DBSUP = f'{self.siman_dir_bulk}/calc.gdbm3'
+            header.PATH2SHELVE_DB = f'{self.siman_dir_bulk}/only_calc.gdbm3'
             
             res_loop(calc_name,'sp',1)
             calc = header.db[calc_name + '.sp.1']
@@ -206,7 +212,7 @@ class SimanDefectsAnalyzer():
             self.siman_runner(base_dir=self.siman_dir_defets, setlist=setlist, structures_dict=structures_dict)
 
         elif settype=='sp':
-            calculated_structures = self.siman_checker(setlist=setlist_for_check, structures_list=self.defects_for_relax_checker)
+            calculated_structures = self.siman_checker(base_dir=self.siman_dir_defets, setlist=setlist_for_check, structures_list=self.defects_for_relax_checker)
             
             if calculated_structures:
                 self.defects_for_relax_checker = list(set(self.defects_for_relax_checker) - set(calculated_structures))
@@ -230,12 +236,16 @@ class SimanDefectsAnalyzer():
                 self.siman_runner(base_dir=self.siman_dir_defets, setlist=setlist, structures_dict=structures_dict)
 
 
-    def siman_checker(self, setlist, structures_list, required_files=None):
+    def siman_checker(self, base_dir, setlist, structures_list, required_files=None):
         from siman.calc_manage import res_loop
         from siman import header
         from siman.header import db
         from siman.database import read_database
         from siman.header import _update_configuration
+
+        header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
+        header.PATH2SHELVE_DBSUP = f'{base_dir}/calc.gdbm3'
+        header.PATH2SHELVE_DB = f'{base_dir}/only_calc.gdbm3'
 
         _update_configuration(self.siman_config)
         read_database()
@@ -261,10 +271,9 @@ class SimanDefectsAnalyzer():
         import os
         import shutil
 
-        calculated_structures = self.siman_checker('sp', 
-                                                   self.phases_for_checker, ['vasprun.xml'])
+        calculated_structures = self.siman_checker(base_dir=self.siman_dir_phases, setlist='sp', 
+                                                   structures_list=self.phases_for_checker, required_files=['vasprun.xml'])
         
-        print(calculated_structures)
         if calculated_structures:
             self.phases_for_checker = list(set(self.phases_for_checker) - set(calculated_structures))
         
@@ -294,6 +303,10 @@ class SimanDefectsAnalyzer():
         _update_configuration(self.siman_config)
         read_database()
 
+        header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
+        header.PATH2SHELVE_DBSUP = f'{self.siman_dir_bulk}/bulk/calc.gdbm3'
+        header.PATH2SHELVE_DB = f'{self.siman_dir_bulk}/bulk/only_calc.gdbm3'
+
         calc_name = f'{self.st_name}_bulk.ifc'
 
         res_loop(calc_name, setlist, 1)
@@ -307,7 +320,8 @@ class SimanDefectsAnalyzer():
         import os
         import shutil
 
-        calculated_structures = self.siman_checker(setlist=setlist, structures_list=self.defects_for_sp_checker, required_files=['vasprun.xml'])
+        calculated_structures = self.siman_checker(base_dir=self.siman_dir_defets, setlist=setlist, 
+                                                   structures_list=self.defects_for_sp_checker, required_files=['vasprun.xml'])
         
         if calculated_structures:
             self.defects_for_sp_checker = list(set(self.defects_for_sp_checker) - set(calculated_structures))
