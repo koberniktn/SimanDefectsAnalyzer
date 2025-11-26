@@ -1071,6 +1071,40 @@ class SimanDefectsAnalyzer():
         return formation_energy_df
     
 
+    def add_defect_concentrations(self, temperature=300):
+
+        if self.formation_energy is None or self.formation_energy.empty:
+            print('Please, first calculate formation energies')
+            return 0
+        
+        import numpy as np
+        k_B = 8.617333262145e-5  # eV/K
+        
+        for index, row in self.formation_energy.iterrows():
+            defect_name, charge = index
+            full_defect_name = defect_name + '_' + charge
+            E_f = row['Eᶠᵒʳᵐ']
+            defect = self.thermo._defect_entries[full_defect_name]
+
+            g = 1
+            for key, value in defect.degeneracy_factors.items():
+                g = g * value
+
+            N_site = defect.defect.multiplicity / (defect.defect.volume * 1e-24)
+
+            c_per_site = g * np.exp( - E_f / (k_B * temperature) )
+            c_per_site = c_per_site / (1 + c_per_site)
+            conc = N_site * c_per_site
+            
+            self.formation_energy.at[index, 'conc, cm^(-3)'] = conc
+
+        self.formation_energy = self.formation_energy[['Eᶠᵒʳᵐ', 'conc, cm^(-3)'] + 
+                                                       [col for col in self.formation_energy.columns 
+                                                        if col not in ['Eᶠᵒʳᵐ', 'conc, cm^(-3)']]]
+        
+        return self.formation_energy
+    
+
     def get_carrier_concentrations(self, limit_type='Li-rich', temperature=300):
         from doped.thermodynamics import get_e_h_concs
 
