@@ -16,7 +16,6 @@ class SimanDefectsAnalyzer():
         self.input_phases_folder = os.path.join(f'{self.st_name}/{phases_dir}','doped_input')
         self.input_defects_folder = os.path.join(f'{self.st_name}/{defects_dir}','doped_input')
         
-
         self.competing_phases = None
         self.main_phase = {}
         self.elements = None
@@ -124,6 +123,9 @@ class SimanDefectsAnalyzer():
         if settype == 'dos':
             from siman.calc_manage import res_loop
             from siman import header
+            from siman.header import _update_configuration
+
+            _update_configuration(self.siman_config)
 
             header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
             header.PATH2SHELVE_DBSUP = f'{self.siman_dir_bulk}/calc.gdbm3'
@@ -243,11 +245,12 @@ class SimanDefectsAnalyzer():
         from siman.database import read_database
         from siman.header import _update_configuration
 
+        _update_configuration(self.siman_config)
+
         header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
         header.PATH2SHELVE_DBSUP = f'{base_dir}/calc.gdbm3'
         header.PATH2SHELVE_DB = f'{base_dir}/only_calc.gdbm3'
 
-        _update_configuration(self.siman_config)
         read_database()
 
         calculated_structures = []
@@ -654,12 +657,12 @@ class SimanDefectsAnalyzer():
 
             inter_oxi = self.best_defects[element]['best_int']['entry'].defect.oxi_state
             specie = Specie(element, oxidation_state=inter_oxi)
-
             
             struct_with_frenkel = SimanDefectsAnalyzer.deepcopy_pymatgen_structure(self.defect_gen.bulk_supercell)
             struct_with_frenkel.append(specie, inter.frac_coords, coords_are_cartesian=False)
 
             SimanDefectsAnalyzer.remove_atom_by_coords(struct_with_frenkel, vac.frac_coords)
+
             struct_with_frenkel._properties['multiplicity'] = multiplicity
             struct_with_frenkel._properties['ref_site'] = vac
             struct_with_frenkel._properties['all_sites'] = [vac, inter]
@@ -850,11 +853,9 @@ class SimanDefectsAnalyzer():
 
     def create_custom_defect_entries(self, dp=None):
         """Создание DefectEntry для ручных дефектов Френкеля и Шоттки"""
-        from doped.core import Vacancy, DefectEntry 
         import os
         from pymatgen.io.vasp.outputs import Vasprun
         from pymatgen.entries.computed_entries import ComputedStructureEntry
-        from doped.utils.parsing import spin_degeneracy_from_vasprun
 
         bulk_supercell_vr = Vasprun(self.supercell_bulk_sp_filename)
         bulk_supercell = self.defect_gen.bulk_supercell
@@ -878,7 +879,6 @@ class SimanDefectsAnalyzer():
                 get_all_equiv_sites,  
                 get_sga,  
                 schoenflies_from_hermann,  
-                group_order_from_schoenflies  
             )  
             import numpy as np  
             
@@ -940,6 +940,8 @@ class SimanDefectsAnalyzer():
             defect_vr = Vasprun(defect_vasprun_path)
             energy = defect_vr.final_energy
 
+            print(f'defect_vr = {defect_vr}, energy={energy}')
+
             bulk_entry = ComputedStructureEntry(bulk_supercell, energy=bulk_supercell_energy)
             sc_entry = ComputedStructureEntry(defect_structure, energy=energy)
 
@@ -978,10 +980,13 @@ class SimanDefectsAnalyzer():
             return custom_defect_entry
 
         merge_dict = self.frenkel_defects | self.schottky_defects
+        print('merge_dict=', merge_dict)
         
         if merge_dict:
             for name, manual_defect in merge_dict.items():
+                print(name)
                 if manual_defect:
+                    print('go!')
                     defect_entry = _create_defect_entry(
                         name=name,
                         bulk_supercell=bulk_supercell,
@@ -1021,7 +1026,7 @@ class SimanDefectsAnalyzer():
     
     def determine_defect_parser(self, bulk_path=None):
         from doped.analysis import DefectsParser
-        self.dp = DefectsParser(self.input_defects_folder, dielectric=self.dielectric)#, bulk_path=bulk_path)
+        self.dp = DefectsParser(self.input_defects_folder, dielectric=self.dielectric, bulk_path=self.primitive_bulk_dos_filename)
 
     
     def get_defect_thermodynamics(self, update_dp=False, finall_filter=False):
