@@ -1,6 +1,6 @@
 class SimanDefectsAnalyzer():
     def __init__(self, st_name, api_key, 
-                 energy_threshold_for_defects=0.5,
+                 energy_threshold_for_defects=1.5,
                  siman_config='/Users/irinabrodyagina/Desktop/defectes/simanrc.py',
                  root_dir='/Users/irinabrodyagina/Desktop/defectes',
                  phases_dir='phases/',
@@ -78,7 +78,7 @@ class SimanDefectsAnalyzer():
         self.competing_phases = CompetingPhases(self.st_name, api_key=self.api_key)
 
     
-    def calc_competing_phases(self):
+    def calc_competing_phases(self, setlist='sp'):
         from siman.core.structure import Structure
 
         if not self.competing_phases:
@@ -100,17 +100,17 @@ class SimanDefectsAnalyzer():
 
             self.phases_for_checker.append(calc_name)
 
-        self.siman_runner(base_dir=self.siman_dir_phases, setlist='sp', structures_dict=structures_dict)
+        self.siman_runner(base_dir=self.siman_dir_phases, setlist=setlist, structures_dict=structures_dict)
     
 
-    def calc_bulk_dos(self, setlist):
-        from siman.core.structure import Structure
+    def calc_bulk_dos(self, settype, setlist):
+        # from siman.core.structure import Structure
 
         structures_dict = {}
 
         calc_name = f'{self.st_name}_bulk'
 
-        if setlist == 'sp':     
+        if settype == 'sp':     
             # st_pymatgen = self.defect_gen.bulk_supercell
             # st_siman = Structure()                           
             # st_siman = st_siman.update_from_pymatgen(st_pymatgen) 
@@ -119,7 +119,7 @@ class SimanDefectsAnalyzer():
             structures_dict[calc_name] = {'st_siman': st_siman, 'params':{}}
             self.siman_runner(base_dir=self.siman_dir_defets, setlist=setlist, structures_dict=structures_dict)
 
-        if setlist == 'dos':
+        if settype == 'dos':
             from siman.calc_manage import res_loop
             from siman import header
             
@@ -128,7 +128,7 @@ class SimanDefectsAnalyzer():
             calc.get_file('CHGCAR',  nametype='asoutcar')
             calc.get_file('vasprun.xml',  nametype='asoutcar')
             
-            calc.run('dos', add = 1, iopt = 'full_chg_nscf', cluster = 'razor128', 
+            calc.run(setlist, add = 1, iopt = 'full_chg_nscf', cluster = 'razor128', 
                 params = {'upload_parent_chgcar':1}, input_st=calc.end, savefile='xocl', run=2)
 
     
@@ -154,10 +154,10 @@ class SimanDefectsAnalyzer():
         self.defects_for_calc = list(set(all_defects) - set(self.calculated_defects) - set(self.defects_for_relax_checker))
         
 
-    def calc_defects(self, setlist='relax', defects_for_calc=[]):
+    def calc_defects(self, settype='relax', setlist='relax_new', setlist_for_check='relax_new', defects_for_calc=[]):
         from siman.core.structure import Structure 
         
-        if setlist=='relax':
+        if settype=='relax':
 
             if defects_for_calc:
                 print('WARNING: You use manual list of defects')
@@ -203,10 +203,10 @@ class SimanDefectsAnalyzer():
                 structures_dict[key] = {'st_siman': st_siman.update_from_pymatgen(st_pymatgen), 'params':{}}
                 self.defects_for_relax_checker.append(bulk_supercell_name)
 
-            self.siman_runner(base_dir=self.siman_dir_defets, setlist='relax_new', structures_dict=structures_dict)
+            self.siman_runner(base_dir=self.siman_dir_defets, setlist=setlist, structures_dict=structures_dict)
 
-        elif setlist=='sp':
-            calculated_structures = self.siman_checker(setlist='relax_new', structures_list=self.defects_for_relax_checker)
+        elif settype=='sp':
+            calculated_structures = self.siman_checker(setlist=setlist_for_check, structures_list=self.defects_for_relax_checker)
             
             if calculated_structures:
                 self.defects_for_relax_checker = list(set(self.defects_for_relax_checker) - set(calculated_structures))
@@ -284,7 +284,7 @@ class SimanDefectsAnalyzer():
                         os.remove(src_file)
     
 
-    def check_bulk_dos(self):
+    def check_bulk_dos(self, setlist='dos'):
         from siman.calc_manage import res_loop
         from siman import header
         from siman.header import db
@@ -295,7 +295,6 @@ class SimanDefectsAnalyzer():
         read_database()
 
         calc_name = f'{self.st_name}_bulk.ifc'
-        setlist = 'dos'
 
         res_loop(calc_name, setlist, 1)
         calc = db[str(calc_name) + f'.{setlist}.1']
@@ -304,11 +303,11 @@ class SimanDefectsAnalyzer():
         self.primitive_bulk_dos_filename = calc.path['xml']
         
         
-    def check_defects(self):
+    def check_defects(self, setlist='sp'):
         import os
         import shutil
 
-        calculated_structures = self.siman_checker(setlist='sp', structures_list=self.defects_for_sp_checker, required_files=['vasprun.xml'])
+        calculated_structures = self.siman_checker(setlist=setlist, structures_list=self.defects_for_sp_checker, required_files=['vasprun.xml'])
         
         if calculated_structures:
             self.defects_for_sp_checker = list(set(self.defects_for_sp_checker) - set(calculated_structures))
@@ -339,9 +338,9 @@ class SimanDefectsAnalyzer():
 
     def find_main_phase(self):
         from siman import header
-        # header.PATH2PROJECT = header.PATH2PROJECT + self.st_name + '/'
-        # header.PATH2SHELVE_DBSUP = f'{self.siman_dir_phases}/calc.gdbm3'
-        # header.PATH2SHELVE_DB = f'{self.siman_dir_phases}/only_calc.gdbm3'
+        header.PATH2PROJECT = header.PATH2PROJECT + self.st_name + '/'
+        header.PATH2SHELVE_DBSUP = f'{self.siman_dir_phases}/calc.gdbm3'
+        header.PATH2SHELVE_DB = f'{self.siman_dir_phases}/only_calc.gdbm3'
 
         from siman.header import db
         from pymatgen.io.vasp import Poscar
