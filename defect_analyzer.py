@@ -40,6 +40,7 @@ class SimanDefectsAnalyzer():
         self.defects_for_relax_checker = []
         self.defects_for_sp_checker = []
         self.phases_for_checker = []
+        self.calculated_phases = []
 
         self.dielectric = None
 
@@ -53,6 +54,7 @@ class SimanDefectsAnalyzer():
         import project_sets
         from siman.database import read_database
         from siman.header import _update_configuration
+        import os
 
         _update_configuration(self.siman_config)
         read_database()
@@ -62,6 +64,9 @@ class SimanDefectsAnalyzer():
         header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
         header.PATH2SHELVE_DBSUP = f'{base_dir}/calc.gdbm3'
         header.PATH2SHELVE_DB = f'{base_dir}/only_calc.gdbm3'
+
+        if not os.path.exists(base_dir):
+            os.makedirs(base_dir)
 
         for calc_name, st_dict in structures_dict.items():
             folder = f'{base_dir}/{calc_name}'
@@ -73,7 +78,45 @@ class SimanDefectsAnalyzer():
             except Exception as e:
                 print(f"Error {e}")
         
+
+    @staticmethod     
+    def expand_chemical_formula(formula):
+        """
+        Раскрывает скобки в химической формуле.
+        Например: Li(H3N)4 → LiH12N4
+        """
+        import re
+
+        def expand_match(match):
+            content = match.group(1) 
+            multiplier = match.group(2)
             
+            if multiplier:
+                multiplier = int(multiplier)
+            else:
+                multiplier = 1
+            
+            elements = re.findall(r'([A-Z][a-z]*)(\d*)', content)
+            
+            expanded = ''
+            for element, count in elements:
+                if count:
+                    new_count = int(count) * multiplier
+                else:
+                    new_count = multiplier
+                expanded += f"{element}{new_count}"
+            
+            return expanded
+        
+        while True:
+            new_formula = re.sub(r'\(([^()]+)\)(\d*)', expand_match, formula)
+            if new_formula == formula:
+                break
+            formula = new_formula
+        
+        return formula
+
+    
     def define_competing_phases(self):
         from doped.chemical_potentials import CompetingPhases
         self.competing_phases = CompetingPhases(self.st_name, api_key=self.api_key)
@@ -89,6 +132,9 @@ class SimanDefectsAnalyzer():
 
         for entry in self.competing_phases.entries:
             formula = entry.composition.reduced_formula
+            if '(' in formula:
+                formula = SimanDefectsAnalyzer.expand_chemical_formula(formula)
+
             st_pymatgen = entry.structure
 
             st_siman = Structure()                           
@@ -201,6 +247,7 @@ class SimanDefectsAnalyzer():
                     for key, value in compl_defects.items():
                         if key in self.defects_for_calc:
                             st_siman = Structure()
+                            value.to('/Users/irinabrodyagina/Desktop/defects_clean/CdTe/defects/POSCAR_scottky_from_calc')
                             structures_dict[key] = {'st_siman': st_siman.update_from_pymatgen(value), 'params':{}}
                             self.defects_for_relax_checker.append(key)
             
@@ -279,6 +326,9 @@ class SimanDefectsAnalyzer():
         
         if calculated_structures:
             self.phases_for_checker = list(set(self.phases_for_checker) - set(calculated_structures))
+
+            self.calculated_phases.extend(calculated_structures)
+            self.calculated_phases = list(set(self.calculated_phases))
         
             os.makedirs(self.input_phases_folder, exist_ok=True)
 
@@ -368,27 +418,33 @@ class SimanDefectsAnalyzer():
         main_st_entry = None
         low_energy = 0
 
-        for entry in self.competing_phases.entries:
-            formula = entry.composition.reduced_formula 
-            if formula == self.st_name:
-                mp_id = entry.data['material_id']
-                calc_name = f'{formula}_{mp_id}'
+        # for entry in self.competing_phases.entries:
+        #     formula = entry.composition.reduced_formula
+        #     print(formula, self.st_name)
+        #     print(formula == self.st_name)
+        #     if formula == self.st_name:
+        #         mp_id = entry.data['material_id']
+        #         calc_name = f'{formula}_{mp_id}'
+        for calc_name in self.calculated_phases:
+            if self.st_name == calc_name.split('_')[0]:
                 calc = db[calc_name + '.sp.1']
 
                 energy = calc.energy_free
                 if low_energy > energy:
                     low_energy = energy
                     main_phase_st = calc.end
-                    main_st_entry = entry
 
                     folder_path = '/'.join(calc.path['output'].split('/')[:-1])
                     for file in os.listdir(folder_path):
                         if 'POSCAR' in file:
                             main_phase_POSCAR = os.path.join(folder_path, file)
-
-        self.main_phase['POSCAR_path'] = main_phase_POSCAR
-        self.main_phase['siman_structure'] = main_phase_st
-        self.main_phase['mp_id'] = main_st_entry.data.get("material_id")
+        
+        if main_phase_st:
+            self.main_phase['POSCAR_path'] = main_phase_POSCAR
+            self.main_phase['siman_structure'] = main_phase_st
+            self.main_phase['mp_id'] = calc_name.split('_')[1]
+        else:
+            print('main phase did not found')
 
         self.determine_elements()
 
@@ -940,8 +996,6 @@ class SimanDefectsAnalyzer():
             defect_vr = Vasprun(defect_vasprun_path)
             energy = defect_vr.final_energy
 
-            print(f'defect_vr = {defect_vr}, energy={energy}')
-
             bulk_entry = ComputedStructureEntry(bulk_supercell, energy=bulk_supercell_energy)
             sc_entry = ComputedStructureEntry(defect_structure, energy=energy)
 
@@ -980,13 +1034,10 @@ class SimanDefectsAnalyzer():
             return custom_defect_entry
 
         merge_dict = self.frenkel_defects | self.schottky_defects
-        print('merge_dict=', merge_dict)
         
         if merge_dict:
             for name, manual_defect in merge_dict.items():
-                print(name)
                 if manual_defect:
-                    print('go!')
                     defect_entry = _create_defect_entry(
                         name=name,
                         bulk_supercell=bulk_supercell,
@@ -1004,7 +1055,6 @@ class SimanDefectsAnalyzer():
 
         for charge in ['-1', '+1']:
             name = f'{self.st_name}_clean_{charge}'
-            print(name)
             if name in self.calculated_defects:
                 defect_entry = _create_defect_entry(
                     name=name,
