@@ -243,13 +243,12 @@ class SimanDefectsAnalyzer():
                     self.defects_for_relax_checker.append(def_name)                
 
             for compl_defects in [self.frenkel_defects, self.schottky_defects]:
-                if compl_defects:
                     for key, value in compl_defects.items():
-                        if key in self.defects_for_calc:
-                            st_siman = Structure()
-                            value.to('/Users/irinabrodyagina/Desktop/defects_clean/CdTe/defects/POSCAR_scottky_from_calc')
-                            structures_dict[key] = {'st_siman': st_siman.update_from_pymatgen(value), 'params':{}}
-                            self.defects_for_relax_checker.append(key)
+                        if value:
+                            if key in self.defects_for_calc:
+                                st_siman = Structure()
+                                structures_dict[key] = {'st_siman': st_siman.update_from_pymatgen(value), 'params':{}}
+                                self.defects_for_relax_checker.append(key)
             
             bulk_supercell_name = f'{self.st_name}_bulk_supercell'
             if bulk_supercell_name not in self.calculated_defects:
@@ -633,7 +632,7 @@ class SimanDefectsAnalyzer():
             } 
 
             for entry_name, entry in self.defect_gen.defect_entries.items():
-                if entry_name in candidates and element in entry_name:
+                if entry_name in candidates and f'{element}_' in entry_name:
                     if str(type(entry.defect)) == "<class 'doped.core.Vacancy'>":
                         best_defects[element]['all_vac'].append(entry)
                         if entry.defect.satisfy_energy_threshold:
