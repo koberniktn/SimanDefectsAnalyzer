@@ -414,7 +414,7 @@ class SimanDefectsAnalyzer():
 
         main_phase_POSCAR = ''
         main_phase_st = None
-        main_st_entry = None
+        main_calc_name = None
         low_energy = 0
 
         # for entry in self.competing_phases.entries:
@@ -432,6 +432,7 @@ class SimanDefectsAnalyzer():
                 if low_energy > energy:
                     low_energy = energy
                     main_phase_st = calc.end
+                    main_calc_name = calc_name
 
                     folder_path = '/'.join(calc.path['output'].split('/')[:-1])
                     for file in os.listdir(folder_path):
@@ -441,7 +442,7 @@ class SimanDefectsAnalyzer():
         if main_phase_st:
             self.main_phase['POSCAR_path'] = main_phase_POSCAR
             self.main_phase['siman_structure'] = main_phase_st
-            self.main_phase['mp_id'] = calc_name.split('_')[1]
+            self.main_phase['mp_id'] = main_calc_name.split('_')[1]
         else:
             print('main phase did not found')
 
