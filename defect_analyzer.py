@@ -255,7 +255,7 @@ class SimanDefectsAnalyzer():
             if bulk_supercell_name not in self.calculated_defects:
                 st_pymatgen = self.defect_gen.bulk_supercell
                 st_siman = Structure()                           
-                structures_dict[key] = {'st_siman': st_siman.update_from_pymatgen(st_pymatgen), 'params':{}}
+                structures_dict[bulk_supercell_name] = {'st_siman': st_siman.update_from_pymatgen(st_pymatgen), 'params':{}}
                 self.defects_for_relax_checker.append(bulk_supercell_name)
 
             self.siman_runner(base_dir=self.siman_dir_defets, setlist=setlist, structures_dict=structures_dict)
@@ -357,8 +357,8 @@ class SimanDefectsAnalyzer():
         read_database()
 
         header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
-        header.PATH2SHELVE_DBSUP = f'{self.siman_dir_bulk}/bulk/calc.gdbm3'
-        header.PATH2SHELVE_DB = f'{self.siman_dir_bulk}/bulk/only_calc.gdbm3'
+        header.PATH2SHELVE_DBSUP = f'{self.siman_dir_bulk}/calc.gdbm3'
+        header.PATH2SHELVE_DB = f'{self.siman_dir_bulk}/only_calc.gdbm3'
 
         calc_name = f'{self.st_name}_bulk.ifc'
 
