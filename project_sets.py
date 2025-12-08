@@ -65,10 +65,13 @@ pot_pack = {'set_potential':{1:'H', 3:"Li",  5:'B', 6:'C',  8:"O", 9:"F", 11:'Na
 over = ''
 
 sp_pack = {'KSPACING': 0.3, 'NPAR':None,'ISTART':None,'NELM':None,'PREC':None,'ALGO':None,'KGAMMA':None,'ENCUT':450,
-           'ISMEAR':0, 'SIGMA':0.1,'LPLANE':None, 'LREAL':'.FALSE.', 'EDIFF': 1.e-7, **pot_pack}
+           'ISMEAR':0, 'SIGMA':0.1,'LPLANE':None, 'LREAL':'.FALSE.', 'EDIFF': 1.e-7, 'ISYM': 0, **pot_pack}
 
 dos_pack = {'ISMEAR': -5, 'ISYM': 2, 'ICHARG': 11, 'NSW': 0, 
-             'LREAL': '.FALSE.', 'LCHARG': '.FALSE.', 'KSPACING': 0.15, 'KGAMMA': '.TRUE.'}
+             'LREAL': '.FALSE.', 'LCHARG': '.FALSE.', 'KSPACING': 0.15, 
+             'KGAMMA': '.TRUE.', 'NEDOS': 3000} #'NEDOS': 3000 по рекоментациям туториала doped
+
+dielectric_pack = {'LEPSILON': '.TRUE.', 'IBRION': 8, 'ISIF':2, 'LREAL': '.FALSE.' }
 
 # ion_relax_packet_new = {
 #     'NSW': 40,     
@@ -126,4 +129,6 @@ user_vasp_sets = [
 
 ('sp', 'static', sp_pack),
 ('relax_new', 'sp', ion_relax_packet_new),
-('dos', 'sp', dos_pack),]
+('dos', 'sp', dos_pack),
+('dielectric', 'sp', dielectric_pack),
+]

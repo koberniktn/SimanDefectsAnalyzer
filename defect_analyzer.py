@@ -43,9 +43,12 @@ class SimanDefectsAnalyzer():
         self.calculated_phases = []
 
         self.dielectric = None
+        self.dielectric_filename = ''
 
         self.primitive_bulk_dos_filename = ''
         self.supercell_bulk_sp_filename = ''
+
+        self.elements_ionic_radius = {}
 
 
     def siman_runner(self, base_dir, setlist, structures_dict):
@@ -459,7 +462,81 @@ class SimanDefectsAnalyzer():
         with MPRester(self.api_key) as mpr:
             dielectric_doc = mpr.materials.dielectric.search(material_ids=self.main_phase['mp_id'])
 
-        self.dielectric = [list(inner_tuple) for inner_tuple in dielectric_doc[0].total]
+        if dielectric_doc:
+            self.dielectric = [list(inner_tuple) for inner_tuple in dielectric_doc[0].total]
+        else:
+            print('No dielectric data found in Materials Project for this material\nPlease, call calc_dielectric() and extract_dielectric_tensor() methods')
+    
+
+    def calc_dielectric(self, setlist='dielectric'):
+        from siman.core.structure import Structure
+        structures_dict = {}
+
+        calc_name = f'{self.st_name}_dielectric'
+        st_pymatgen = self.defect_gen.bulk_supercell
+        st_siman = Structure()                           
+        structures_dict[calc_name] = {'st_siman': st_siman.update_from_pymatgen(st_pymatgen), 'params':{}}
+
+        self.siman_runner(base_dir=f'{self.st_name}/dielectric', setlist=setlist, structures_dict=structures_dict)
+    
+
+    def check_dielectric(self, setlist='dielectric'):
+        from siman.calc_manage import res_loop
+        from siman import header
+        from siman.header import db
+        from siman.database import read_database
+        from siman.header import _update_configuration
+
+        _update_configuration(self.siman_config)
+
+        base_dir = f'{self.st_name}/dielectric'
+        calc_name = f'{self.st_name}_dielectric'
+
+        header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
+        header.PATH2SHELVE_DBSUP = f'{base_dir}/calc.gdbm3'
+        header.PATH2SHELVE_DB = f'{base_dir}/only_calc.gdbm3'
+
+        read_database()
+
+        try:
+            res = res_loop(calc_name, setlist, 1)
+            if res != ({}, []):
+                    calc = db[str(calc_name) + f'.{setlist}.1']
+                    self.dielectric_filename = calc.path['outcar']
+        except Exception as e:
+            print(f"Error {e}")
+    
+
+    def extract_dielectric_tensor(self, outcar_file):
+        import os
+        if not outcar_file or not os.path.isfile(outcar_file):
+            print('Invalid OUTCAR file path')
+            return None
+        
+        with open(outcar_file, 'r') as f:
+            lines = f.readlines()
+        
+        dielectric_tensor = []
+        found = False
+        count = 0
+        
+        for _, line in enumerate(lines):
+            if 'MACROSCOPIC STATIC DIELECTRIC TENSOR (including local field effects in DFT)' in line:
+                found = True
+                continue
+            
+            if found and count < 3:
+                if '---' in line:
+                    continue
+
+                numbers = line.strip().split()
+                if len(numbers) >= 3:
+                    row = [float(x) for x in numbers[:3]]
+                    dielectric_tensor.append(row)
+                    count += 1
+
+        self.dielectric = dielectric_tensor
+        return dielectric_tensor
     
 
     def determine_elements(self):
@@ -486,9 +563,23 @@ class SimanDefectsAnalyzer():
         return cp.chempots
     
 
+    def chempots_analys(self, element="Li"):
+
+        if self.chempots:
+            from doped.chemical_potentials import get_X_rich_limit, get_X_poor_limit
+
+            print(f'{element}_rich: ', self.chempots["limits"][get_X_rich_limit(element, self.chempots)])
+            print(f'limits_wrt_el_refs: ', self.chempots["limits_wrt_el_refs"][get_X_rich_limit(element, self.chempots)])
+            print(f'{element}_poor: ', self.chempots["limits"][get_X_poor_limit(element, self.chempots)])
+            print(f'limits_wrt_el_refs: ', self.chempots["limits_wrt_el_refs"][get_X_poor_limit(element, self.chempots)])
+
+        else:
+            print('No self.chempots')
+            return 0
+    
+
     def defects_generation(self):
         from doped.generation import DefectsGenerator
-        import os
 
         self.defect_gen = DefectsGenerator(self.main_phase['POSCAR_path'], 
                                         charge_state_gen_kwargs={'padding':0},
@@ -497,6 +588,67 @@ class SimanDefectsAnalyzer():
                                             # "min_image_distance": 15,  
                                             "force_diagonal": True} # можно изменить на кубическую суперячейку
                                         )
+    
+
+    def get_elements_ionic_radius(self):
+        elements_ionic_radius = {}
+
+        for i, atom in enumerate(self.defect_gen.bulk_supercell):
+            specie = atom.specie
+            element = specie.element
+            if element not in elements_ionic_radius:
+                oxi_state = specie.oxi_state
+                ionic_radius = specie.ionic_radii.get(oxi_state)
+                if not ionic_radius:
+                    ionic_radius = specie._atomic_radius
+                elements_ionic_radius[element] = float(ionic_radius)
+            if len(elements_ionic_radius.keys()) == len(self.elements):
+                break
+
+        self.elements_ionic_radius = elements_ionic_radius
+        return elements_ionic_radius
+
+    
+    def find_intersecting_atoms(self, structure, atom_index, int_site, tolerance=0.1):
+        """
+        Определяет индексы атомов, пересекающихся с interstitial
+        """
+
+        if not self.elements_ionic_radius:
+            return 0
+        
+        int_element = int_site.specie
+        int_radius = self.elements_ionic_radius[int_element]
+
+        if not int_radius:
+            return 0
+        
+        intersecting_indices = []
+        
+        for i, atom in enumerate(structure):
+            if i == atom_index:
+                continue
+
+            element = atom.specie
+            neighbour_radius = self.elements_ionic_radius[element]
+
+            distance = structure.get_distance(atom_index, i)
+            sum_radii = float(int_radius) + float(neighbour_radius)
+            
+            if distance < (sum_radii - tolerance):
+                intersecting_indices.append(i)
+        
+        return intersecting_indices
+    
+
+    # def correct_interstitials(self):
+
+    #     self.get_elements_ionic_radius()
+
+    #     int_site = self.defect_gen.defect_entries['Li_H_0'].defect.site
+    #     defect_site = SDA_Li2NH.defect_gen.defect_entries['Li_H_0'].defect._defect_site
+    #     defect_site_index = SDA_Li2NH.defect_gen.defect_entries['Li_H_0'].calculation_metadata.get("defect_site_index")  
+    #     find_intersecting_atoms(SDA_Li2NH.defect_gen.defect_entries['Li_H_0'].defect_supercell, defect_site_index, int_site, tolerance=0.1)
     
 
     def sevennet_relaxation(self):
@@ -904,7 +1056,7 @@ class SimanDefectsAnalyzer():
         
         self.schottky_defects = structures_with_Schottky
 
-        return structures_with_Schottky
+        return structures_with_Schottky, vacancies, combinations
 
 
     def create_custom_defect_entries(self, dp=None):
@@ -1038,20 +1190,24 @@ class SimanDefectsAnalyzer():
         if merge_dict:
             for name, manual_defect in merge_dict.items():
                 if manual_defect:
-                    defect_entry = _create_defect_entry(
-                        name=name,
-                        bulk_supercell=bulk_supercell,
-                        structure=bulk_supercell,
-                        site=manual_defect._properties['ref_site'],
-                        multiplicity=manual_defect._properties['multiplicity'],
-                        element_changes=manual_defect._properties['element_changes'],
-                        defect_vasprun_path=os.path.join(self.input_defects_folder, f'{name}/vasp_ncl/vasprun.xml'),
-                        charge_state=0,
-                        defect_structure=manual_defect,
-                        equivalent_sites=[manual_defect._properties['ref_site']],
-                        # symmetry_default = 'C1'
-                    )
-                    dp.defect_dict[name + '_0'] = defect_entry
+                    try:
+                        defect_entry = _create_defect_entry(
+                            name=name,
+                            bulk_supercell=bulk_supercell,
+                            structure=bulk_supercell,
+                            site=manual_defect._properties['ref_site'],
+                            multiplicity=manual_defect._properties['multiplicity'],
+                            element_changes=manual_defect._properties['element_changes'],
+                            defect_vasprun_path=os.path.join(self.input_defects_folder, f'{name}/vasp_ncl/vasprun.xml'),
+                            charge_state=0,
+                            defect_structure=manual_defect,
+                            equivalent_sites=[manual_defect._properties['ref_site']],
+                            # symmetry_default = 'C1'
+                        )
+                        dp.defect_dict[name + '_0'] = defect_entry
+
+                    except Exception as e:
+                        print(f"Error {e}")
 
         for charge in ['-1', '+1']:
             name = f'{self.st_name}_clean_{charge}'
@@ -1076,7 +1232,8 @@ class SimanDefectsAnalyzer():
     
     def determine_defect_parser(self, bulk_path=None):
         from doped.analysis import DefectsParser
-        self.dp = DefectsParser(self.input_defects_folder, dielectric=self.dielectric, bulk_path=self.primitive_bulk_dos_filename)
+        self.dp = DefectsParser(self.input_defects_folder, dielectric=self.dielectric, 
+                                bulk_path=self.primitive_bulk_dos_filename, bulk_band_gap_vr=self.primitive_bulk_dos_filename)
 
     
     def get_defect_thermodynamics(self, update_dp=False, finall_filter=False):
