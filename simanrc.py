@@ -12,7 +12,7 @@ pmgkey = "8TZ6AudDxDMLu8h9eCu7LUKMCAA7sTOM"#API_KEY can be generated in the foll
 
 
 """Cluster settings"""
-DEFAULT_CLUSTER = 'razor128' #short name of cluster
+DEFAULT_CLUSTER = 'magnus' #short name of cluster
 
 from siman.header import CLUSTERS
 
@@ -30,6 +30,15 @@ module load devtools/math/mkl/2024.1.0.695; \
 module load q-ch/vasp/5.4.4_mpich_mkl; \
 \nulimit -s unlimited\n\
 '
+}
+
+CLUSTERS['magnus'] = {'address':'t.kobernik@10.30.16.168', #cluster address
+'vasp_com':'mpirun vasp_std', #command for VASP perfoming on cluster
+'homepath':'/home/t.kobernik/', #path to home directory on cluster
+'schedule':'SLURM', #type of schedule system using on cluster
+'walltime':'71:00:00', #maximum time for job execution, hours:minutes:seconds, after this time since job was started process will be killed by system
+'corenum':8, #number of cores for perfoming of one job on cluster
+'modules':'module load Compiler/Intel/17u8; module load Q-Ch/VASP/5.4.4_OPT; module load ScriptLang/python/3.6i_2018u3; \n ulimit -s unlimited\n',
 }
 
 # """

@@ -1,7 +1,7 @@
 class SimanDefectsAnalyzer():
     def __init__(self, st_name, api_key, 
                  energy_threshold_for_defects=1.5,
-                 siman_config='/Users/irinabrodyagina/Desktop/defectes/simanrc.py',
+                 siman_config='/Users/irinabrodyagina/Desktop/defects_clean/simanrc.py',
                  phases_dir='phases/',
                  defects_dir='defects/'):
         import os
@@ -12,6 +12,8 @@ class SimanDefectsAnalyzer():
         self.siman_dir_bulk = os.path.join(f'{self.st_name}/bulk','siman_calc')
         self.siman_dir_phases = os.path.join(f'{self.st_name}/{phases_dir}','siman_calc')
         self.siman_dir_defets = os.path.join(f'{self.st_name}/{defects_dir}','siman_calc')
+        self.relaxed_defects_dir = os.path.join(f'{self.st_name}/{defects_dir}','relaxed_structures')
+        self.initial_defects_dir = os.path.join(f'{self.st_name}/{defects_dir}','initial_structures')
 
         self.input_phases_folder = os.path.join(f'{self.st_name}/{phases_dir}','doped_input')
         self.input_defects_folder = os.path.join(f'{self.st_name}/{defects_dir}','doped_input')
@@ -29,6 +31,8 @@ class SimanDefectsAnalyzer():
 
         self.frenkel_defects = None
         self.schottky_defects = None
+        self.frenkel_defects_prerelax = None
+        self.schottky_defects_prerelax = None
 
         self.dp = None #DefectParser object
 
@@ -38,7 +42,7 @@ class SimanDefectsAnalyzer():
         self.best_defects = []
 
         self.defects_for_relax_checker = []
-        self.defects_for_sp_checker = []
+        self.defects_unfinished_relax = []
         self.phases_for_checker = []
         self.calculated_phases = []
 
@@ -51,7 +55,7 @@ class SimanDefectsAnalyzer():
         self.elements_ionic_radius = {}
 
 
-    def siman_runner(self, base_dir, setlist, structures_dict):
+    def siman_runner(self, base_dir, setlist, structures_dict, calc_type='defect'):
         from siman.calc_manage import add_loop
         from siman.set_functions import read_vasp_sets
         import project_sets
@@ -61,10 +65,10 @@ class SimanDefectsAnalyzer():
 
         _update_configuration(self.siman_config)
         read_database()
-        read_vasp_sets(project_sets.user_vasp_sets, override_global = 0)
+        varsets = read_vasp_sets(project_sets.user_vasp_sets, override_global = 1)
 
         from siman import header
-        header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
+        # header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
         header.PATH2SHELVE_DBSUP = f'{base_dir}/calc.gdbm3'
         header.PATH2SHELVE_DB = f'{base_dir}/only_calc.gdbm3'
 
@@ -74,13 +78,49 @@ class SimanDefectsAnalyzer():
         for calc_name, st_dict in structures_dict.items():
             folder = f'{base_dir}/{calc_name}'
 
-            try:    
-                add_loop(calc_name, setlist=setlist, verlist=1, params={**st_dict['params']}, 
-                            input_st=st_dict['st_siman'], it_folder=folder, savefile='xocl', run=2)
+            try:
+                if calc_type == 'phase':
+                    read_vasp_sets([(setlist, setlist, st_dict['params'], 'override')])
+                    add_loop(calc_name, setlist=setlist, verlist=1,
+                                input_st=st_dict['st_siman'], it_folder=folder, savefile='xocl', run=2)
+                if calc_type == 'defect':
+                    add_loop(calc_name, setlist=setlist, verlist=1, params={**st_dict['params']}, 
+                                input_st=st_dict['st_siman'], it_folder=folder, savefile='xocl', run=2)
                     
             except Exception as e:
                 print(f"Error {e}")
-        
+    
+
+    def rerun_unfinish_defects(self, base_dir=None, setlist='relax_new'):
+        if not base_dir:
+            base_dir = self.siman_dir_defets
+
+        if self.defects_unfinished_relax:
+            from siman.calc_manage import add_loop
+            from siman.set_functions import read_vasp_sets
+            import project_sets
+            from siman.database import read_database
+            from siman.header import _update_configuration
+            import os
+
+            _update_configuration(self.siman_config)
+            read_database()
+            read_vasp_sets(project_sets.user_vasp_sets, override_global = 0)
+
+            from siman import header
+            # header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
+            header.PATH2SHELVE_DBSUP = f'{base_dir}/calc.gdbm3'
+            header.PATH2SHELVE_DB = f'{base_dir}/only_calc.gdbm3'
+
+            for calc_name in self.defects_unfinished_relax:
+                try:    
+                    add_loop(calc_name, setlist,  1, ise_new=setlist, inherit_option = 'full', override=1, run=2)
+                    self.defects_for_relax_checker.append(f'{calc_name}.if')
+                    self.defects_unfinished_relax.remove(calc_name)
+                        
+                except Exception as e:
+                    print(f"Error {e}")
+            
 
     @staticmethod     
     def expand_chemical_formula(formula):
@@ -125,7 +165,7 @@ class SimanDefectsAnalyzer():
         self.competing_phases = CompetingPhases(self.st_name, api_key=self.api_key)
 
     
-    def calc_competing_phases(self, setlist='sp'):
+    def calc_competing_phases(self, setlist='relax_new_3'):
         from siman.core.structure import Structure
 
         if not self.competing_phases:
@@ -134,6 +174,32 @@ class SimanDefectsAnalyzer():
         structures_dict = {}
 
         for entry in self.competing_phases.entries:
+            parameters = {'KSPACING':0.4,  'ISIF': 2, #'ISIF': 0, 'IBRION': -1,
+                        'ISPIN': None, 'NUPDOWN': None,
+                        'ISMEAR': 0, 'SIGMA': 0.1,
+                        'KPAR': None, 'KGAMMA':'.TRUE.'}
+            
+            magnetization = entry.data.get("summary", {}).get("total_magnetization")
+            if magnetization > 0.1:
+                parameters['ISPIN'] = 2  
+                if int(magnetization) > 0:  
+                    parameters['NUPDOWN'] = int(magnetization)
+
+            if entry in self.competing_phases.molecular_entries:
+                parameters['ISIF'] = 0
+                parameters['ISPIN'] = 2
+                parameters['KPAR'] = 1
+                parameters['SIGMA'] = 0.01
+                parameters['NUPDOWN'] = 0
+
+            if entry in self.competing_phases.metallic_entries:
+                parameters['ISMEAR'] = 2
+                parameters['SIGMA'] = 0.2
+            
+            if entry in self.competing_phases.nonmetallic_entries:
+                parameters['ISMEAR'] = 0
+                parameters['SIGMA'] = 0.1
+
             formula = entry.composition.reduced_formula
             if '(' in formula:
                 formula = SimanDefectsAnalyzer.expand_chemical_formula(formula)
@@ -146,11 +212,11 @@ class SimanDefectsAnalyzer():
             mp_id = entry.data['material_id']
             calc_name = f'{formula}_{mp_id}'
             
-            structures_dict[calc_name] = {'st_siman': st_siman, 'params':{}}
+            structures_dict[calc_name] = {'st_siman': st_siman, 'params':parameters}
 
             self.phases_for_checker.append(calc_name)
 
-        self.siman_runner(base_dir=self.siman_dir_phases, setlist=setlist, structures_dict=structures_dict)
+        self.siman_runner(base_dir=self.siman_dir_phases, setlist=setlist, structures_dict=structures_dict, calc_type='phase')
     
 
     def calc_bulk_dos(self, settype, setlist):
@@ -176,33 +242,40 @@ class SimanDefectsAnalyzer():
 
             _update_configuration(self.siman_config)
 
-            header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
+            # header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
             header.PATH2SHELVE_DBSUP = f'{self.siman_dir_bulk}/calc.gdbm3'
             header.PATH2SHELVE_DB = f'{self.siman_dir_bulk}/only_calc.gdbm3'
             
-            res_loop(calc_name,'sp',1)
+            res_loop(calc_name,'sp',1, up='up2')
             calc = header.db[calc_name + '.sp.1']
             calc.get_file('CHGCAR',  nametype='asoutcar')
             calc.get_file('vasprun.xml',  nametype='asoutcar')
             
-            calc.run(setlist, add = 1, iopt = 'full_chg_nscf', cluster = 'razor128', 
+            calc.run(setlist, add = 1, iopt = 'full_chg_nscf', cluster = 'magnus', 
                 params = {'upload_parent_chgcar':1}, input_st=calc.end, savefile='xocl', run=2)
 
     
-    def update_defects_for_calc(self):
+    def update_defects_for_calc(self, clean_charged=True, bulk_supercell=True):
+        import copy
         self.defects_for_calc = []
 
         if not self.satisfying_defects:
             print('satisfying defects list is empty')
-            
-        bulk_charged = [f'{self.st_name}_clean_+1', f'{self.st_name}_clean_-1']
-        all_defects = self.satisfying_defects + bulk_charged
+       
+        all_defects = copy.deepcopy(self.satisfying_defects)
+
+        if bulk_supercell:
+            all_defects.append(f'{self.st_name}_bulk_supercell')
+
+        if clean_charged:
+            bulk_charged = [f'{self.st_name}_clean_+1', f'{self.st_name}_clean_-1']
+            all_defects += bulk_charged
         
         if self.frenkel_defects:
             for key, value in self.frenkel_defects.items():
                 if value:
                     all_defects += [key]
-                        
+
         if self.schottky_defects:
             for key, value in self.schottky_defects.items():
                 if value:
@@ -211,80 +284,58 @@ class SimanDefectsAnalyzer():
         self.defects_for_calc = list(set(all_defects) - set(self.calculated_defects) - set(self.defects_for_relax_checker))
         
 
-    def calc_defects(self, settype='relax', setlist='relax_new', setlist_for_check='relax_new', defects_for_calc=[]):
+    def calc_defects(self, setlist='relax_new', defects_for_calc=[]):
         from siman.core.structure import Structure 
+
+        if defects_for_calc:
+            print('WARNING: You use manual list of defects')
+            self.defects_for_calc = defects_for_calc
+
+        if not self.defects_for_calc:
+            print('defects_for_calc is empty')
+            return None
         
-        if settype=='relax':
+        structures_dict = {}
 
-            if defects_for_calc:
-                print('WARNING: You use manual list of defects')
-                self.defects_for_calc = defects_for_calc
-
-            if not self.defects_for_calc:
-                print('defects_for_calc is empty')
-                return None
-            
-            structures_dict = {}
-
-            for entry_name, entry in self.defect_gen.defect_entries.items():
-                if entry_name in self.defects_for_calc:
-                    st_siman = Structure()
-                    structures_dict[entry_name] = {'st_siman': st_siman.update_from_pymatgen(entry.defect_supercell), 'params':{'charge': entry.charge_state}}
-                    # uncharged_defect_name = '_'.join(entry_name.split('_')[:-1]) + '_0'
-                    # relaxed_st = self.defect_gen.defect_entries[uncharged_defect_name].defect.relaxed_structure
-                    # structures_dict[entry_name] = {'st_siman': relaxed_st, 'params':{'charge': entry.charge_state}}
-                    self.defects_for_relax_checker.append(entry_name)
-                    
-            # charged bulk defects
-            st_siman = Structure()
-            entry_name = f'{self.st_name}_clean'
-            relaxed_st = st_siman.update_from_pymatgen(self.defect_gen.bulk_supercell) #._properties['relaxed_structure']
-            for charge in ['+1', '-1']:
-                def_name = entry_name + f'_{charge}'
-                if def_name in self.defects_for_calc:
-                    structures_dict[def_name] = {'st_siman': relaxed_st, 'params':{'charge': float(charge)}}
-                    self.defects_for_relax_checker.append(def_name)                
-
-            for compl_defects in [self.frenkel_defects, self.schottky_defects]:
-                    for key, value in compl_defects.items():
-                        if value:
-                            if key in self.defects_for_calc:
-                                st_siman = Structure()
-                                structures_dict[key] = {'st_siman': st_siman.update_from_pymatgen(value), 'params':{}}
-                                self.defects_for_relax_checker.append(key)
-            
-            bulk_supercell_name = f'{self.st_name}_bulk_supercell'
-            if bulk_supercell_name not in self.calculated_defects:
-                st_pymatgen = self.defect_gen.bulk_supercell
-                st_siman = Structure()                           
-                structures_dict[bulk_supercell_name] = {'st_siman': st_siman.update_from_pymatgen(st_pymatgen), 'params':{}}
-                self.defects_for_relax_checker.append(bulk_supercell_name)
-
-            self.siman_runner(base_dir=self.siman_dir_defets, setlist=setlist, structures_dict=structures_dict)
-
-        elif settype=='sp':
-            calculated_structures = self.siman_checker(base_dir=self.siman_dir_defets, setlist=setlist_for_check, structures_list=self.defects_for_relax_checker)
-            
-            if calculated_structures:
-                self.defects_for_relax_checker = list(set(self.defects_for_relax_checker) - set(calculated_structures))
-
-                from siman import header
-                from siman.database import read_database
-                read_database()
-
-                structures_dict = {}
-                for calc_name in calculated_structures:
-                    calc = header.db[calc_name + '.relax_new.1']
-
-                    if 'charge' in calc.__dict__['params']:
-                        charge = calc.__dict__['params']['charge']
-                    else:
-                        charge = 0
-
-                    structures_dict[calc_name] = {'st_siman': calc.end, 'params':{'charge': float(charge)}}
-                    self.defects_for_sp_checker.append(calc_name)
+        for entry_name, entry in self.defect_gen.defect_entries.items():
+            if entry_name in self.defects_for_calc:
+                st_siman = Structure()
+                structures_dict[entry_name] = {'st_siman': st_siman.update_from_pymatgen(entry.defect_supercell), 'params':{'charge': entry.charge_state}}
+                # uncharged_defect_name = '_'.join(entry_name.split('_')[:-1]) + '_0'
+                # relaxed_st = self.defect_gen.defect_entries[uncharged_defect_name].defect.relaxed_structure
+                # structures_dict[entry_name] = {'st_siman': st_siman.update_from_pymatgen(relaxed_st), 'params':{'charge': entry.charge_state}}
+                self.defects_for_relax_checker.append(entry_name)
                 
-                self.siman_runner(base_dir=self.siman_dir_defets, setlist=setlist, structures_dict=structures_dict)
+        # # charged bulk defects
+        st_siman = Structure()
+        print('Preparing bulk charged defects for calculation')
+        entry_name = f'{self.st_name}_clean'
+        for charge in ['+1', '-1']:
+            def_name = entry_name + f'_{charge}'
+            if def_name in self.defects_for_calc:
+                st_siman = Structure()
+                # relaxed_st = st_siman.update_from_pymatgen(self.defect_gen.bulk_supercell._properties['relaxed_structure'])
+                relaxed_st = st_siman.update_from_pymatgen(self.defect_gen.bulk_supercell)
+                structures_dict[def_name] = {'st_siman': relaxed_st, 'params':{'charge': float(charge)}}
+                self.defects_for_relax_checker.append(def_name)                
+
+        for compl_defects in [self.frenkel_defects, self.schottky_defects]:
+            if compl_defects:
+                for key, value in compl_defects.items():
+                    if value:
+                        if key in self.defects_for_calc:
+                            st_siman = Structure()
+                            structures_dict[key] = {'st_siman': st_siman.update_from_pymatgen(value), 'params':{}}
+                            self.defects_for_relax_checker.append(key)
+
+        bulk_supercell_name = f'{self.st_name}_bulk_supercell'
+        if bulk_supercell_name in self.defects_for_calc:
+            st_pymatgen = self.defect_gen.bulk_supercell #._properties['relaxed_structure']
+            st_siman = Structure()                           
+            structures_dict[bulk_supercell_name] = {'st_siman': st_siman.update_from_pymatgen(st_pymatgen), 'params':{}}
+            self.defects_for_relax_checker.append(bulk_supercell_name)
+
+        self.siman_runner(base_dir=self.siman_dir_defets, setlist=setlist, structures_dict=structures_dict)
 
 
     def siman_checker(self, base_dir, setlist, structures_list, required_files=None):
@@ -296,34 +347,40 @@ class SimanDefectsAnalyzer():
 
         _update_configuration(self.siman_config)
 
-        header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
+        # header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
         header.PATH2SHELVE_DBSUP = f'{base_dir}/calc.gdbm3'
         header.PATH2SHELVE_DB = f'{base_dir}/only_calc.gdbm3'
 
         read_database()
 
         calculated_structures = []
+        unfinished_structures = []
 
         for calc_name in structures_list:
             try:
-                res = res_loop(calc_name, setlist, 1)
+                res = res_loop(calc_name, setlist, 1, up='up2')
                 if res != ({}, []):
-                    calculated_structures.append(calc_name)
-                    if required_files:
-                        calc = db[str(calc_name) + f'.{setlist}.1']
-                        for file in required_files:
-                            calc.get_file(file, nametype='asoutcar')
+                    calc = db[str(calc_name) + f'.{setlist}.1']
+                    if calc.maxforce / 1000 <= calc.set.tolmxf:
+                        calculated_structures.append(calc_name)
+                        if required_files:
+                            for file in required_files:
+                                calc.get_file(file, nametype='asoutcar')
+                    else:
+                        print(f'{calc_name} relaxation is unfinish')
+                        unfinished_structures.append(calc_name)
+
             except Exception as e:
                 print(f"Error {e}")
         
-        return calculated_structures
+        return calculated_structures, unfinished_structures
 
 
-    def check_competing_phases(self):
+    def check_competing_phases(self, setlist='sp'):
         import os
         import shutil
 
-        calculated_structures = self.siman_checker(base_dir=self.siman_dir_phases, setlist='sp', 
+        calculated_structures, _ = self.siman_checker(base_dir=self.siman_dir_phases, setlist=setlist, 
                                                    structures_list=self.phases_for_checker, required_files=['vasprun.xml'])
         
         if calculated_structures:
@@ -337,7 +394,7 @@ class SimanDefectsAnalyzer():
             for root, dirs, files in os.walk(self.siman_dir_phases):
                 for file in files:
                     if 'vasprun.xml' in file:
-                        st_name = root.split('/')[-1].replace('.sp', '')
+                        st_name = root.split('/')[-1].replace(f'.{setlist}', '')
                         src_file = os.path.join(root, file)
 
                         dest_dir = os.path.join(self.input_phases_folder, f"{st_name}_EaH_0.000", "vasp_std")
@@ -358,54 +415,60 @@ class SimanDefectsAnalyzer():
         _update_configuration(self.siman_config)
         read_database()
 
-        header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
+        # header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
         header.PATH2SHELVE_DBSUP = f'{self.siman_dir_bulk}/calc.gdbm3'
         header.PATH2SHELVE_DB = f'{self.siman_dir_bulk}/only_calc.gdbm3'
 
         calc_name = f'{self.st_name}_bulk.ifc'
 
-        res_loop(calc_name, setlist, 1)
+        res_loop(calc_name, setlist, 1, up='up2')
         calc = db[str(calc_name) + f'.{setlist}.1']
         calc.get_file('vasprun.xml', nametype='asoutcar')
 
         self.primitive_bulk_dos_filename = calc.path['xml']
         
         
-    def check_defects(self, setlist='sp'):
+    def check_defects(self, setlist='relax_new'):
         import os
         import shutil
 
-        calculated_structures = self.siman_checker(base_dir=self.siman_dir_defets, setlist=setlist, 
-                                                   structures_list=self.defects_for_sp_checker, required_files=['vasprun.xml'])
+        calculated_structures, unfinished_structures = self.siman_checker(base_dir=self.siman_dir_defets, setlist=setlist, 
+                                                   structures_list=self.defects_for_relax_checker, required_files=['vasprun.xml'])
         
         if calculated_structures:
-            self.defects_for_sp_checker = list(set(self.defects_for_sp_checker) - set(calculated_structures))
-            self.calculated_defects += calculated_structures
-            self.calculated_defect = list(set(self.calculated_defects))
+            self.defects_for_relax_checker = list(set(self.defects_for_relax_checker) - set(calculated_structures) - set(unfinished_structures))
+            calculated_structures = [st.replace('.if', '') for st in calculated_structures]
+            self.calculated_defects = list(set(self.calculated_defects + calculated_structures))
+            self.defects_unfinished_relax = list(set(self.defects_unfinished_relax + unfinished_structures))
             
             for root, dirs, files in os.walk(self.siman_dir_defets):
                 for dir_name in dirs:
-                    if 'sp' in dir_name:
-                        calc_name = dir_name.replace('.sp', '')
-                        
-                        input_folder = os.path.join(root, dir_name)
-                        output_folder = os.path.join(self.input_defects_folder, calc_name + '/vasp_ncl')
+                    if setlist in dir_name:
+                        calc_name = dir_name.replace(f'.{setlist}', '')
+                        if calc_name in calculated_structures:
+                            input_folder = os.path.join(root, dir_name)
+                            output_folder = os.path.join(self.input_defects_folder, calc_name + '/vasp_std')
 
-                        for file in os.listdir(input_folder):
-                            file_path = os.path.join(input_folder, file)
-                            if os.path.isfile(file_path):
-                                if not os.path.exists(output_folder):
-                                    os.makedirs(output_folder)
-                                if 'vasprun' in file:
-                                    shutil.copy2(file_path, output_folder + '/vasprun.xml')
-                                if 'OUTCAR' in file:
-                                    shutil.copy2(file_path, output_folder + '/OUTCAR')
+                            for file in os.listdir(input_folder):
+                                try:
+                                    file_path = os.path.join(input_folder, file)
+                                    if os.path.isfile(file_path):
+                                        if not os.path.exists(output_folder):
+                                            os.makedirs(output_folder)
+                                        if 'vasprun' in file:
+                                            shutil.copy2(file_path, output_folder + '/vasprun.xml')
+                                        if 'OUTCAR' in file:
+                                            shutil.copy2(file_path, output_folder + '/OUTCAR')
+                                except:
+                                    pass
             
             if f'{self.st_name}_bulk_supercell' in calculated_structures:
-                self.supercell_bulk_sp_filename = f'{self.input_defects_folder}/{self.st_name}_bulk_supercell/vasp_ncl/vasprun.xml'
+                self.supercell_bulk_sp_filename = f'{self.input_defects_folder}/{self.st_name}_bulk_supercell/vasp_std/vasprun.xml'
+            
+            return calculated_structures, unfinished_structures
     
 
-    def find_main_phase(self):
+    def find_main_phase(self, setlist='relax_new_3'):
         from siman import header
         header.PATH2PROJECT = header.PATH2PROJECT + self.st_name + '/'
         header.PATH2SHELVE_DBSUP = f'{self.siman_dir_phases}/calc.gdbm3'
@@ -429,7 +492,7 @@ class SimanDefectsAnalyzer():
         #         calc_name = f'{formula}_{mp_id}'
         for calc_name in self.calculated_phases:
             if self.st_name == calc_name.split('_')[0]:
-                calc = db[calc_name + '.sp.1']
+                calc = db[calc_name + f'.{setlist}.1']
 
                 energy = calc.energy_free
                 if low_energy > energy:
@@ -439,7 +502,7 @@ class SimanDefectsAnalyzer():
 
                     folder_path = '/'.join(calc.path['output'].split('/')[:-1])
                     for file in os.listdir(folder_path):
-                        if 'POSCAR' in file:
+                        if 'CONTCAR' in file:
                             main_phase_POSCAR = os.path.join(folder_path, file)
         
         if main_phase_st:
@@ -454,6 +517,7 @@ class SimanDefectsAnalyzer():
     
     def determine_dielectric_tensor(self):
         from mp_api.client import MPRester
+        import numpy as np
 
         if not self.main_phase['mp_id']:
             print('main phase mp_id is not defined')
@@ -463,9 +527,12 @@ class SimanDefectsAnalyzer():
             dielectric_doc = mpr.materials.dielectric.search(material_ids=self.main_phase['mp_id'])
 
         if dielectric_doc:
-            self.dielectric = [list(inner_tuple) for inner_tuple in dielectric_doc[0].total]
+            # self.dielectric = [list(inner_tuple) for inner_tuple in dielectric_doc[0].total]
+            self.dielectric = np.array(dielectric_doc[0].total)
+            return self.dielectric
         else:
             print('No dielectric data found in Materials Project for this material\nPlease, call calc_dielectric() and extract_dielectric_tensor() methods')
+            return None
     
 
     def calc_dielectric(self, setlist='dielectric'):
@@ -492,14 +559,14 @@ class SimanDefectsAnalyzer():
         base_dir = f'{self.st_name}/dielectric'
         calc_name = f'{self.st_name}_dielectric'
 
-        header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
+        # header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
         header.PATH2SHELVE_DBSUP = f'{base_dir}/calc.gdbm3'
         header.PATH2SHELVE_DB = f'{base_dir}/only_calc.gdbm3'
 
         read_database()
 
         try:
-            res = res_loop(calc_name, setlist, 1)
+            res = res_loop(calc_name, setlist, 1, up='up2')
             if res != ({}, []):
                     calc = db[str(calc_name) + f'.{setlist}.1']
                     self.dielectric_filename = calc.path['outcar']
@@ -508,35 +575,58 @@ class SimanDefectsAnalyzer():
     
 
     def extract_dielectric_tensor(self, outcar_file):
+        """
+        Extract dielectric tensors from VASP OUTCAR file.
+        INPUT:
+            outcar_file: Path to OUTCAR file
+        OUTPUT:
+            optic_tensor, ionic_tensor, total_tensor - 3x3 numpy arrays
+        """
+        import re
         import os
+        import numpy as np
+
         if not outcar_file or not os.path.isfile(outcar_file):
             print('Invalid OUTCAR file path')
-            return None
+            return None, None, None
         
-        with open(outcar_file, 'r') as f:
-            lines = f.readlines()
+        try:
+            with open(outcar_file, 'r') as f:
+                content = f.read()
+        except (IOError, OSError, UnicodeDecodeError) as e:
+            print(f'Error reading file: {e}')
+            return None, None, None
         
-        dielectric_tensor = []
-        found = False
-        count = 0
+        patterns = {
+            'optic': r'MACROSCOPIC STATIC DIELECTRIC TENSOR \(including local field effects in DFT\)\s+-+\s+([\d\s\.\-]+)\s+-+',
+            'ionic': r'MACROSCOPIC STATIC DIELECTRIC TENSOR IONIC CONTRIBUTION\s+-+\s+([\d\s\.\-]+)\s+-+'
+        }
         
-        for _, line in enumerate(lines):
-            if 'MACROSCOPIC STATIC DIELECTRIC TENSOR (including local field effects in DFT)' in line:
-                found = True
-                continue
-            
-            if found and count < 3:
-                if '---' in line:
-                    continue
-
+        def parse_tensor(tensor_text):
+            rows = []
+            for line in tensor_text.strip().split('\n'):
                 numbers = line.strip().split()
                 if len(numbers) >= 3:
-                    row = [float(x) for x in numbers[:3]]
-                    dielectric_tensor.append(row)
-                    count += 1
-
-        self.dielectric = dielectric_tensor
-        return dielectric_tensor
+                    try:
+                        row = [float(x) for x in numbers[:3]]
+                        rows.append(row)
+                        if len(rows) == 3:
+                            break 
+                    except ValueError:
+                        continue
+            return np.array(rows) if len(rows) == 3 else None
+        
+        optic_match = re.search(patterns['optic'], content)
+        ionic_match = re.search(patterns['ionic'], content)
+        
+        optic_tensor = parse_tensor(optic_match.group(1)) if optic_match else None
+        ionic_tensor = parse_tensor(ionic_match.group(1)) if ionic_match else None
+        
+        total_tensor = None
+        if optic_tensor is not None and ionic_tensor is not None:
+            total_tensor = optic_tensor + ionic_tensor
+        
+        return optic_tensor, ionic_tensor, total_tensor
     
 
     def determine_elements(self):
@@ -646,19 +736,25 @@ class SimanDefectsAnalyzer():
     #     self.get_elements_ionic_radius()
 
     #     int_site = self.defect_gen.defect_entries['Li_H_0'].defect.site
-    #     defect_site = SDA_Li2NH.defect_gen.defect_entries['Li_H_0'].defect._defect_site
-    #     defect_site_index = SDA_Li2NH.defect_gen.defect_entries['Li_H_0'].calculation_metadata.get("defect_site_index")  
-    #     find_intersecting_atoms(SDA_Li2NH.defect_gen.defect_entries['Li_H_0'].defect_supercell, defect_site_index, int_site, tolerance=0.1)
+    #     defect_site = SDA_LiH2N.defect_gen.defect_entries['Li_H_0'].defect._defect_site
+    #     defect_site_index = SDA_LiH2N.defect_gen.defect_entries['Li_H_0'].calculation_metadata.get("defect_site_index")  
+    #     find_intersecting_atoms(SDA_LiH2N.defect_gen.defect_entries['Li_H_0'].defect_supercell, defect_site_index, int_site, tolerance=0.1)
     
 
-    def sevennet_relaxation(self):
+    def sevennet_relaxation(self, save_dir=None):
         from pymatgen.io.ase import AseAtomsAdaptor
-        from sevenn.sevennet_calculator import SevenNetCalculator
+        # from sevenn.sevennet_calculator import SevenNetCalculator
+        from sevenn.calculator import SevenNetCalculator
         from ase.optimize import FIRE
         from tqdm import tqdm
+        import os
+
+        if not os.path.exists(self.relaxed_defects_dir):
+            os.makedirs(self.relaxed_defects_dir)
 
         adapter = AseAtomsAdaptor()
-        sevennet_cal = SevenNetCalculator("7net-0", device='cpu') 
+        # sevennet_cal = SevenNetCalculator("7net-0", device='cpu') 
+        sevennet_cal = SevenNetCalculator(model="7net-mf-ompa", device='cpu', modal="mpa")
 
         total_defects = sum(len(defects_list) for defects_list in self.defect_gen.defects.values())
         progress_bar = tqdm(total=total_defects, desc="Processing", unit="defect")
@@ -669,23 +765,46 @@ class SimanDefectsAnalyzer():
                 st = adapter.get_atoms(supercell_structure)
                 st.calc = sevennet_cal
                 dyn = FIRE(st)
-                dyn.run(fmax=0.05)
+                dyn.run(fmax=0.25)
                 entry.defect.energy_sevennet = st.get_potential_energy()
-                
+
+                st.calc = None
+                new_st = adapter.get_structure(st)
+                clean_structure = new_st.copy() 
+                entry.defect.relaxed_structure = clean_structure
+
+                entry.defect.relaxed_structure.to(filename=f"{self.relaxed_defects_dir}/POSCAR_{entry_name}", fmt="poscar")
+
                 progress_bar.update(1)
         
         #блок для bulk supercell
         st = adapter.get_atoms(self.defect_gen.bulk_supercell)
         st.calc = sevennet_cal
         dyn = FIRE(st)
-        dyn.run(fmax=0.05)
+        dyn.run(fmax=0.25)
         E_bulk = st.get_potential_energy()
         self.defect_gen.bulk_supercell._properties['energy_sevennet'] = E_bulk
 
+        st.calc = None
+        new_st = adapter.get_structure(st)
+        clean_structure = new_st.copy() 
+        self.defect_gen.bulk_supercell._properties['relaxed_structure'] = clean_structure
+
+        self.defect_gen.bulk_supercell._properties['relaxed_structure'].to(filename=f"{self.relaxed_defects_dir}/POSCAR_bulk_supercell", fmt="poscar")
+
         progress_bar.update(1)
-                
         progress_bar.close()
-    
+
+        if save_dir:
+            import os
+            import pickle
+
+            os.makedirs(save_dir, exist_ok=True)
+            file_path = os.path.join(save_dir, "defects_gen.pkl")
+
+            with open(file_path, "wb") as f:
+                pickle.dump(self.defect_gen, f)
+
 
     def _get_vbm_cbm_simple(self, file):
         """Простое получение VBM и CBM через NELECT/2 для неполяризованного рачета"""
@@ -834,6 +953,10 @@ class SimanDefectsAnalyzer():
     def get_Frenkel_defects(self, best_defects, elements):
         import numpy as np
         from pymatgen.core.periodic_table import Specie
+        import os
+
+        if not os.path.exists(self.initial_defects_dir):
+            os.makedirs(self.initial_defects_dir)
 
         Frenkel_defects = {}
         for element in elements:
@@ -862,6 +985,7 @@ class SimanDefectsAnalyzer():
 
             vac = vacancies_list[max_idx[0]]
             inter = interstitials_list[max_idx[1]]
+            print (f'Vac site: {vac.frac_coords}, Inter site: {inter.frac_coords}')
 
             inter_oxi = self.best_defects[element]['best_int']['entry'].defect.oxi_state
             specie = Specie(element, oxidation_state=inter_oxi)
@@ -877,6 +1001,8 @@ class SimanDefectsAnalyzer():
             struct_with_frenkel._properties['element_changes'] = {}
 
             Frenkel_defects['frenk_' + element] = struct_with_frenkel
+
+            struct_with_frenkel.to(filename=f"{self.initial_defects_dir}/POSCAR_{'frenk_' + element}", fmt="poscar")
 
         self.frenkel_defects = Frenkel_defects
         return Frenkel_defects
@@ -991,7 +1117,11 @@ class SimanDefectsAnalyzer():
     def get_Schottky_defects(self, best_defects, elements):
 
         from pymatgen.core import Element
-        
+        import os
+
+        if not os.path.exists(self.initial_defects_dir):
+            os.makedirs(self.initial_defects_dir)
+
         vacancies = []
         for element in elements:
             element_dict = {}
@@ -1053,13 +1183,73 @@ class SimanDefectsAnalyzer():
             struct_with_schottky._properties['multiplicity'] = nearest_sites['multiplicity']
             struct_with_schottky._properties['element_changes'] = element_changes
             structures_with_Schottky[schottky_name] = struct_with_schottky
+
+            struct_with_schottky.to(filename=f"{self.initial_defects_dir}/POSCAR_{schottky_name}", fmt="poscar")
         
         self.schottky_defects = structures_with_Schottky
 
         return structures_with_Schottky, vacancies, combinations
+    
 
+    def frenkel_schottky_defects_prerelax(self):
+        from pymatgen.io.ase import AseAtomsAdaptor
+        # from sevenn.sevennet_calculator import SevenNetCalculator
+        from sevenn.calculator import SevenNetCalculator
+        from ase.optimize import FIRE
+        from tqdm import tqdm
+        import os
 
-    def create_custom_defect_entries(self, dp=None):
+        if not os.path.exists(self.relaxed_defects_dir):
+            os.makedirs(self.relaxed_defects_dir)
+
+        adapter = AseAtomsAdaptor()
+        # sevennet_cal = SevenNetCalculator("7net-0", device='cpu') 
+        sevennet_cal = SevenNetCalculator(model="7net-mf-ompa", device='cpu', modal="mpa")
+
+        comb_deffects = [self.frenkel_defects, self.schottky_defects]
+
+        for defects_dict in comb_deffects:
+            if defects_dict:
+                for defect_name, structure in defects_dict.items():
+                    if structure:
+                        print(f"Processing defect: {defect_name}")
+                        st = adapter.get_atoms(structure)
+                        st.calc = sevennet_cal
+                        dyn = FIRE(st)
+                        dyn.run(fmax=0.25)
+
+                        st.calc = None
+                        new_st = adapter.get_structure(st)
+                        clean_structure = new_st.copy()
+
+                        defects_dict[defect_name] = clean_structure
+                        clean_structure.to(filename=f"{self.relaxed_defects_dir}/POSCAR_{defect_name}", fmt="poscar")
+    
+
+    def create_complex_defects(self, save_dir=None):
+        """Обертка для создания и предреласации дефектов Френкеля и Шоттки"""
+        self.obtain_best_defects()
+        self.get_Frenkel_defects(best_defects=self.best_defects, elements=self.elements)
+        self.get_Schottky_defects(best_defects=self.best_defects, elements=self.elements)
+        self.frenkel_schottky_defects_prerelax()
+
+        if save_dir:
+            import os
+            import pickle
+
+            os.makedirs(save_dir, exist_ok=True)
+
+            with open(os.path.join(save_dir, "best_defects.pkl"), "wb") as f:
+                pickle.dump(self.best_defects, f)
+
+            with open(os.path.join(save_dir, "frenkel_defects.pkl"), "wb") as f:
+                pickle.dump(self.frenkel_defects, f)
+
+            with open(os.path.join(save_dir, "schottky_defects.pkl"), "wb") as f:
+                pickle.dump(self.schottky_defects, f)
+    
+
+    def create_custom_defect_entries(self, dp=None, setlist='relax_new_3'):
         """Создание DefectEntry для ручных дефектов Френкеля и Шоттки"""
         import os
         from pymatgen.io.vasp.outputs import Vasprun
@@ -1198,7 +1388,7 @@ class SimanDefectsAnalyzer():
                             site=manual_defect._properties['ref_site'],
                             multiplicity=manual_defect._properties['multiplicity'],
                             element_changes=manual_defect._properties['element_changes'],
-                            defect_vasprun_path=os.path.join(self.input_defects_folder, f'{name}/vasp_ncl/vasprun.xml'),
+                            defect_vasprun_path=os.path.join(self.input_defects_folder, f'{name}/vasp_std/vasprun.xml'),
                             charge_state=0,
                             defect_structure=manual_defect,
                             equivalent_sites=[manual_defect._properties['ref_site']],
@@ -1219,7 +1409,7 @@ class SimanDefectsAnalyzer():
                     site=self.defect_gen.defects['vacancies'][0].structure.sites[0],
                     multiplicity=1,
                     element_changes={},
-                    defect_vasprun_path=f'{self.siman_dir_defets}/{self.st_name}_clean_{charge}/{self.st_name}_clean_{charge}.sp/1.vasprun.xml',
+                    defect_vasprun_path=f'{self.siman_dir_defets}/{self.st_name}_clean_{charge}/{self.st_name}_clean_{charge}.{setlist}/1.vasprun.xml',
                     charge_state=charge,
                     defect_structure=bulk_supercell,
                     equivalent_sites=[self.defect_gen.defects['vacancies'][0].structure.sites[0]],
@@ -1236,12 +1426,12 @@ class SimanDefectsAnalyzer():
                                 bulk_path=self.primitive_bulk_dos_filename, bulk_band_gap_vr=self.primitive_bulk_dos_filename)
 
     
-    def get_defect_thermodynamics(self, update_dp=False, finall_filter=False):
+    def get_defect_thermodynamics(self, update_dp=False, finall_filter=False, setlist='relax_new_3'):
         import copy 
 
         if not self.dp or update_dp:
             self.determine_defect_parser()
-            self.dp = self.create_custom_defect_entries(dp=self.dp)
+            self.dp = self.create_custom_defect_entries(dp=self.dp, setlist=setlist)
         
         dp = copy.deepcopy(self.dp)
         
@@ -1424,16 +1614,29 @@ class SimanDefectsAnalyzer():
         plt.savefig(os.path.join(root_dir, f'SDI_{self.st_name}_charge_balance_and_Fermi_{limit_type}_{temperature}K.png'), dpi=300)
     
 
-    def save_results(self, root_dir):
+    def save_results(self, root_dir, file_name, back_up=True):
         import os
         import pickle
 
         os.makedirs(root_dir, exist_ok=True)
-        file_path = os.path.join(root_dir, f"SDI_{self.st_name}_all.pkl")
+        file_path = os.path.join(root_dir, file_name)
 
         with open(file_path, "wb") as f:
             pickle.dump(self, f)
-    
+        
+        if back_up:
+            try:
+                with open(file_path, "rb") as f:
+                    test = pickle.load(f)
+                if test:
+                    os.makedirs(f'{root_dir}_backup', exist_ok=True)
+                    with open(os.path.join(f'{root_dir}_backup', file_name), "wb") as f:
+                        pickle.dump(self, f)
+                else:
+                    print('Backup not created due to error during loading saved file')
+            except Exception as e:
+                print(f'Backup not created due to error: {e}')
+
 
     @staticmethod
     def load_results(file_path):

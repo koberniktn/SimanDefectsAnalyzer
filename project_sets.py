@@ -64,12 +64,12 @@ sv_pot_pack = {'set_potential':{3:"Li_sv2",    8:"O", 9:"F", 11:'Na_sv', 37:'Rb_
 pot_pack = {'set_potential':{1:'H', 3:"Li",  5:'B', 6:'C',  8:"O", 9:"F", 11:'Na', 15:"P", 16:'S', 38:'Sr_sv'}  }
 over = ''
 
-sp_pack = {'KSPACING': 0.3, 'NPAR':None,'ISTART':None,'NELM':None,'PREC':None,'ALGO':None,'KGAMMA':None,'ENCUT':450,
-           'ISMEAR':0, 'SIGMA':0.1,'LPLANE':None, 'LREAL':'.FALSE.', 'EDIFF': 1.e-7, 'ISYM': 0, **pot_pack}
+sp_pack = {'KSPACING': 0.15, 'NPAR':None,'ISTART':None,'NELM':None,'PREC':None,'ALGO':None,'KGAMMA':None, 'ENCUT':400,  #'ENCUT':450,
+           'ISMEAR':0, 'SIGMA':0.1,'LPLANE':None, 'LREAL':'Auto', 'EDIFF': 1.e-7, 'ISYM': 0, 'KGAMMA': '.TRUE.', **pot_pack}
 
 dos_pack = {'ISMEAR': -5, 'ISYM': 2, 'ICHARG': 11, 'NSW': 0, 
-             'LREAL': '.FALSE.', 'LCHARG': '.FALSE.', 'KSPACING': 0.15, 
-             'KGAMMA': '.TRUE.', 'NEDOS': 3000} #'NEDOS': 3000 по рекоментациям туториала doped
+             'LREAL': 'Auto', 'LCHARG': '.FALSE.', 'KSPACING': 0.15, 
+             'NEDOS': 3000} #'NEDOS': 3000 по рекоментациям туториала doped ; 'KGAMMA': '.TRUE.'?
 
 dielectric_pack = {'LEPSILON': '.TRUE.', 'IBRION': 8, 'ISIF':2, 'LREAL': '.FALSE.' }
 
@@ -87,14 +87,17 @@ dielectric_pack = {'LEPSILON': '.TRUE.', 'IBRION': 8, 'ISIF':2, 'LREAL': '.FALSE
 # }
 
 ion_relax_packet_new = {
-    'NSW': 40,     
+    'NSW': 200,     
     'EDIFFG': -0.025,    
     'EDIFF': 1e-4,      
     'ISIF': 2,
     'IBRION': 2,         
-    'POTIM': 0.5,       
+    'POTIM': 0.25,       
     'ISYM': 0,          
     'LREAL': 'Auto',  
+    'KSPACING': 0.5, #???
+    'NCORE': 4,
+    'KGAMMA': '.FALSE.'
 }
 
 # '0' - single point
@@ -125,10 +128,15 @@ user_vasp_sets = [
 ('1_lm', '1_l', mag_packet),
 ('0_al', '0_lm', {'ALGO':'All', 'TIME': 0.1} ),
 
-('relax_sur', '4',  surface_pack, 'over'),
+# ('relax_sur', '4',  surface_pack, 'over'),
 
 ('sp', 'static', sp_pack),
-('relax_new', 'sp', ion_relax_packet_new),
+('relax_new_3', 'sp', ion_relax_packet_new),
 ('dos', 'sp', dos_pack),
 ('dielectric', 'sp', dielectric_pack),
+
+('relax_phase_metalic', 'relax_new_3', {'KSPACING':0.3, 'ISMEAR': 2, 'SIGMA': 0.2}),
+('relax_phase_non-metalic', 'relax_new_3', {'KSPACING':0.3, 'ISMEAR': 0, 'SIGMA': 0.1}),
+('relax_phase_molecular', 'relax_new_3', {'KSPACING':0.3, 'ISPIN': 2, 'KPAR': 1, 'KGAMMA': '.TRUE.'}),
+
 ]
