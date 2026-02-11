@@ -64,7 +64,7 @@ sv_pot_pack = {'set_potential':{3:"Li_sv2",    8:"O", 9:"F", 11:'Na_sv', 37:'Rb_
 pot_pack = {'set_potential':{1:'H', 3:"Li",  5:'B', 6:'C',  8:"O", 9:"F", 11:'Na', 15:"P", 16:'S', 38:'Sr_sv'}  }
 over = ''
 
-sp_pack = {'KSPACING': 0.15, 'NPAR':None,'ISTART':None,'NELM':None,'PREC':None,'ALGO':None,'KGAMMA':None, 'ENCUT':400,  #'ENCUT':450,
+sp_pack = {'KSPACING': 0.2, 'NPAR':None,'ISTART':None,'NELM':None,'PREC':None,'ALGO':None,'KGAMMA':None, 'ENCUT':400,  #'ENCUT':450,
            'ISMEAR':0, 'SIGMA':0.1,'LPLANE':None, 'LREAL':'Auto', 'EDIFF': 1.e-7, 'ISYM': 0, 'KGAMMA': '.TRUE.', **pot_pack}
 
 dos_pack = {'ISMEAR': -5, 'ISYM': 2, 'ICHARG': 11, 'NSW': 0, 
@@ -95,7 +95,7 @@ ion_relax_packet_new = {
     'POTIM': 0.25,       
     'ISYM': 0,          
     'LREAL': 'Auto',  
-    'KSPACING': 0.5, #???
+    # 'KSPACING': 0.5, #???
     'NCORE': 4,
     'KGAMMA': '.FALSE.'
 }
@@ -135,8 +135,8 @@ user_vasp_sets = [
 ('dos', 'sp', dos_pack),
 ('dielectric', 'sp', dielectric_pack),
 
-('relax_phase_metalic', 'relax_new_3', {'KSPACING':0.3, 'ISMEAR': 2, 'SIGMA': 0.2}),
-('relax_phase_non-metalic', 'relax_new_3', {'KSPACING':0.3, 'ISMEAR': 0, 'SIGMA': 0.1}),
-('relax_phase_molecular', 'relax_new_3', {'KSPACING':0.3, 'ISPIN': 2, 'KPAR': 1, 'KGAMMA': '.TRUE.'}),
+('relax_phase_metalic', 'relax_new_3', {'KSPACING':0.2, 'ISMEAR': 2, 'SIGMA': 0.2}),
+('relax_phase_non-metalic', 'relax_new_3', {'KSPACING':0.2, 'ISMEAR': 0, 'SIGMA': 0.1}),
+('relax_phase_molecular', 'relax_new_3', {'KSPACING':0.2, 'ISPIN': 2, 'KPAR': 1, 'KGAMMA': '.TRUE.'}),
 
 ]

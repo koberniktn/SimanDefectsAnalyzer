@@ -34,6 +34,8 @@ class SimanDefectsAnalyzer():
         self.frenkel_defects_prerelax = None
         self.schottky_defects_prerelax = None
 
+        self.another_defects = None
+
         self.dp = None #DefectParser object
 
         self.calculated_defects = []
@@ -80,6 +82,7 @@ class SimanDefectsAnalyzer():
 
             try:
                 if calc_type == 'phase':
+                    print(st_dict['params'])
                     read_vasp_sets([(setlist, setlist, st_dict['params'], 'override')])
                     add_loop(calc_name, setlist=setlist, verlist=1,
                                 input_st=st_dict['st_siman'], it_folder=folder, savefile='xocl', run=2)
@@ -160,8 +163,11 @@ class SimanDefectsAnalyzer():
         return formula
 
     
-    def define_competing_phases(self):
+    def define_competing_phases(self, extrinsic=None):
         from doped.chemical_potentials import CompetingPhases
+        if extrinsic:
+            self.competing_phases = CompetingPhases(self.st_name, extrinsic=extrinsic, api_key=self.api_key)
+            return None
         self.competing_phases = CompetingPhases(self.st_name, api_key=self.api_key)
 
     
@@ -174,47 +180,48 @@ class SimanDefectsAnalyzer():
         structures_dict = {}
 
         for entry in self.competing_phases.entries:
-            parameters = {'KSPACING':0.4,  'ISIF': 2, #'ISIF': 0, 'IBRION': -1,
-                        'ISPIN': None, 'NUPDOWN': None,
-                        'ISMEAR': 0, 'SIGMA': 0.1,
-                        'KPAR': None, 'KGAMMA':'.TRUE.'}
-            
-            magnetization = entry.data.get("summary", {}).get("total_magnetization")
-            if magnetization > 0.1:
-                parameters['ISPIN'] = 2  
-                if int(magnetization) > 0:  
-                    parameters['NUPDOWN'] = int(magnetization)
-
-            if entry in self.competing_phases.molecular_entries:
-                parameters['ISIF'] = 0
-                parameters['ISPIN'] = 2
-                parameters['KPAR'] = 1
-                parameters['SIGMA'] = 0.01
-                parameters['NUPDOWN'] = 0
-
-            if entry in self.competing_phases.metallic_entries:
-                parameters['ISMEAR'] = 2
-                parameters['SIGMA'] = 0.2
-            
-            if entry in self.competing_phases.nonmetallic_entries:
-                parameters['ISMEAR'] = 0
-                parameters['SIGMA'] = 0.1
 
             formula = entry.composition.reduced_formula
             if '(' in formula:
                 formula = SimanDefectsAnalyzer.expand_chemical_formula(formula)
 
-            st_pymatgen = entry.structure
-
-            st_siman = Structure()                           
-            st_siman = st_siman.update_from_pymatgen(st_pymatgen) 
-
             mp_id = entry.data['material_id']
             calc_name = f'{formula}_{mp_id}'
-            
-            structures_dict[calc_name] = {'st_siman': st_siman, 'params':parameters}
 
-            self.phases_for_checker.append(calc_name)
+            if calc_name not in self.phases_for_checker and calc_name not in self.calculated_phases:
+                parameters = {'ISIF': 2, #'ISIF': 0, 'IBRION': -1,
+                            'ISPIN': None, 'NUPDOWN': None,
+                            'ISMEAR': 0, 'SIGMA': 0.1,
+                            'KPAR': None, 'KGAMMA':'.TRUE.'}
+                
+                magnetization = entry.data.get("summary", {}).get("total_magnetization")
+                if magnetization > 0.1:
+                    parameters['ISPIN'] = 2  
+                    if int(magnetization) > 0:  
+                        parameters['NUPDOWN'] = int(magnetization)
+
+                if entry in self.competing_phases.molecular_entries:
+                    parameters['ISIF'] = 0
+                    parameters['ISPIN'] = 2
+                    parameters['KPAR'] = 1
+                    parameters['SIGMA'] = 0.01
+                    parameters['NUPDOWN'] = 0
+
+                if entry in self.competing_phases.metallic_entries:
+                    parameters['ISMEAR'] = 2
+                    parameters['SIGMA'] = 0.2
+                
+                if entry in self.competing_phases.nonmetallic_entries:
+                    parameters['ISMEAR'] = 0
+                    parameters['SIGMA'] = 0.1
+                
+                st_pymatgen = entry.structure
+                st_siman = Structure()                           
+                st_siman = st_siman.update_from_pymatgen(st_pymatgen) 
+                
+                structures_dict[calc_name] = {'st_siman': st_siman, 'params': parameters}
+
+                self.phases_for_checker.append(calc_name)
 
         self.siman_runner(base_dir=self.siman_dir_phases, setlist=setlist, structures_dict=structures_dict, calc_type='phase')
     
@@ -281,6 +288,11 @@ class SimanDefectsAnalyzer():
                 if value:
                     all_defects += [key]
 
+        if self.another_defects:
+            for key, value in self.another_defects.items():
+                if value:
+                    all_defects += [key]
+
         self.defects_for_calc = list(set(all_defects) - set(self.calculated_defects) - set(self.defects_for_relax_checker))
         
 
@@ -319,14 +331,19 @@ class SimanDefectsAnalyzer():
                 structures_dict[def_name] = {'st_siman': relaxed_st, 'params':{'charge': float(charge)}}
                 self.defects_for_relax_checker.append(def_name)                
 
-        for compl_defects in [self.frenkel_defects, self.schottky_defects]:
+        for compl_defects in [self.frenkel_defects, self.schottky_defects, self.another_defects]:
             if compl_defects:
                 for key, value in compl_defects.items():
                     if value:
                         if key in self.defects_for_calc:
-                            st_siman = Structure()
-                            structures_dict[key] = {'st_siman': st_siman.update_from_pymatgen(value), 'params':{}}
-                            self.defects_for_relax_checker.append(key)
+                            if isinstance(value, dict):
+                                st_siman = Structure()
+                                structures_dict[key] = {'st_siman': st_siman.update_from_pymatgen(value['structure']), 'params': value['params']}
+                                self.defects_for_relax_checker.append(key)
+                            else:
+                                st_siman = Structure()
+                                structures_dict[key] = {'st_siman': st_siman.update_from_pymatgen(value), 'params':{}}
+                                self.defects_for_relax_checker.append(key)
 
         bulk_supercell_name = f'{self.st_name}_bulk_supercell'
         if bulk_supercell_name in self.defects_for_calc:
@@ -668,16 +685,26 @@ class SimanDefectsAnalyzer():
             return 0
     
 
-    def defects_generation(self):
+    def defects_generation(self, extrinsic=[]):
         from doped.generation import DefectsGenerator
 
-        self.defect_gen = DefectsGenerator(self.main_phase['POSCAR_path'], 
-                                        charge_state_gen_kwargs={'padding':0},
-                                        supercell_gen_kwargs={  
-                                            # "force_cubic": True,
-                                            # "min_image_distance": 15,  
-                                            "force_diagonal": True} # можно изменить на кубическую суперячейку
-                                        )
+        if extrinsic:
+            self.defect_gen = DefectsGenerator(self.main_phase['POSCAR_path'], 
+                                            charge_state_gen_kwargs={'padding':0},
+                                            supercell_gen_kwargs={  
+                                                # "force_cubic": True,
+                                                # "min_image_distance": 15,  
+                                                "force_diagonal": True}, # можно изменить на кубическую суперячейку
+                                            extrinsic=extrinsic,
+                                            )
+        else:
+            self.defect_gen = DefectsGenerator(self.main_phase['POSCAR_path'], 
+                                            charge_state_gen_kwargs={'padding':0},
+                                            supercell_gen_kwargs={  
+                                                # "force_cubic": True,
+                                                # "min_image_distance": 15,  
+                                                "force_diagonal": True}, # можно изменить на кубическую суперячейку
+                                            )
     
 
     def get_elements_ionic_radius(self):
@@ -761,19 +788,22 @@ class SimanDefectsAnalyzer():
 
         for entry_name, entry in self.defect_gen.defect_entries.items():
             if entry.charge_state == 0:
-                supercell_structure = entry.defect_supercell
-                st = adapter.get_atoms(supercell_structure)
-                st.calc = sevennet_cal
-                dyn = FIRE(st)
-                dyn.run(fmax=0.25)
-                entry.defect.energy_sevennet = st.get_potential_energy()
+                if hasattr(entry.defect, 'relaxed_structure'):
+                        print(f"{entry_name} already relaxed")
+                else:
+                    supercell_structure = entry.defect_supercell
+                    st = adapter.get_atoms(supercell_structure)
+                    st.calc = sevennet_cal
+                    dyn = FIRE(st)
+                    dyn.run(fmax=0.25)
+                    entry.defect.energy_sevennet = st.get_potential_energy()
 
-                st.calc = None
-                new_st = adapter.get_structure(st)
-                clean_structure = new_st.copy() 
-                entry.defect.relaxed_structure = clean_structure
+                    st.calc = None
+                    new_st = adapter.get_structure(st)
+                    clean_structure = new_st.copy() 
+                    entry.defect.relaxed_structure = clean_structure
 
-                entry.defect.relaxed_structure.to(filename=f"{self.relaxed_defects_dir}/POSCAR_{entry_name}", fmt="poscar")
+                    entry.defect.relaxed_structure.to(filename=f"{self.relaxed_defects_dir}/POSCAR_{entry_name}", fmt="poscar")
 
                 progress_bar.update(1)
         
@@ -1206,9 +1236,9 @@ class SimanDefectsAnalyzer():
         # sevennet_cal = SevenNetCalculator("7net-0", device='cpu') 
         sevennet_cal = SevenNetCalculator(model="7net-mf-ompa", device='cpu', modal="mpa")
 
-        comb_deffects = [self.frenkel_defects, self.schottky_defects]
+        comb_defects = [self.frenkel_defects, self.schottky_defects, self.another_defects]
 
-        for defects_dict in comb_deffects:
+        for defects_dict in comb_defects:
             if defects_dict:
                 for defect_name, structure in defects_dict.items():
                     if structure:
@@ -1375,7 +1405,13 @@ class SimanDefectsAnalyzer():
 
             return custom_defect_entry
 
-        merge_dict = self.frenkel_defects | self.schottky_defects
+        if self.frenkel_defects and self.schottky_defects:
+            merge_dict = self.frenkel_defects | self.schottky_defects
+        else:
+            if not self.schottky_defects:
+                merge_dict = self.frenkel_defects
+            if not self.frenkel_defects:
+                merge_dict = self.schottky_defects
         
         if merge_dict:
             for name, manual_defect in merge_dict.items():
@@ -1416,12 +1452,36 @@ class SimanDefectsAnalyzer():
                     symmetry_default = 'C1'
                 )
                 dp.defect_dict[name] = defect_entry
+        
+        if self.another_defects:
+            for full_name, dict_defect in self.another_defects.items():
+                name = '_'.join(full_name.split('_')[:-1])
+                manual_defect = dict_defect['structure']
+                # try:
+                defect_entry = _create_defect_entry(
+                    name=full_name,
+                    bulk_supercell=bulk_supercell,
+                    structure=bulk_supercell,
+                    site=manual_defect._properties['ref_site'],
+                    multiplicity=manual_defect._properties['multiplicity'],
+                    element_changes=manual_defect._properties['element_changes'],
+                    defect_vasprun_path=os.path.join(self.input_defects_folder, f'{full_name}/vasp_std/vasprun.xml'),
+                    charge_state=dict_defect['params']['charge'],
+                    defect_structure=manual_defect,
+                    equivalent_sites=[manual_defect._properties['ref_site']],
+                    # symmetry_default = 'C1'
+                )
+                dp.defect_dict[full_name] = defect_entry
+
+                # except Exception as e:
+                #     print(f"Error {e}")
     
         return dp
  
     
     def determine_defect_parser(self, bulk_path=None):
         from doped.analysis import DefectsParser
+
         self.dp = DefectsParser(self.input_defects_folder, dielectric=self.dielectric, 
                                 bulk_path=self.primitive_bulk_dos_filename, bulk_band_gap_vr=self.primitive_bulk_dos_filename)
 
@@ -1455,6 +1515,10 @@ class SimanDefectsAnalyzer():
 
         thermo = dp.get_defect_thermodynamics(chempots=self.chempots)
         thermo.bulk_dos = self.primitive_bulk_dos_filename
+
+        vbm, _, gap = self._get_vbm_cbm_simple(self.primitive_bulk_dos_filename)
+        thermo.vbm = vbm
+        thermo.gap = gap
 
         self.thermo = thermo
 

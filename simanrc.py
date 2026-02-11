@@ -3,7 +3,8 @@ User-related settings for siman
 """
 
 local_path = '/Users/irinabrodyagina/Desktop/electrolyties/'
-PATH2POTENTIALS = local_path+'POT_GGA_PAW_PBE'
+# PATH2POTENTIALS = local_path+'POT_GGA_PAW_PBE'
+PATH2POTENTIALS = '/Users/irinabrodyagina/Desktop/potpaw_PBE'
 PATH2NEBMAKE = local_path+'tools/vts/nebmake.pl'
 cluster_tools = local_path+'tools/'
 PATH2JMOL = 'java -jar Jmol.jar'
