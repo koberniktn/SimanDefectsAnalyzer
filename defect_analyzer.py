@@ -498,7 +498,7 @@ class SimanDefectsAnalyzer():
         main_phase_POSCAR = ''
         main_phase_st = None
         main_calc_name = None
-        low_energy = 0
+        low_energy = float('inf')
 
         # for entry in self.competing_phases.entries:
         #     formula = entry.composition.reduced_formula
@@ -511,7 +511,7 @@ class SimanDefectsAnalyzer():
             if self.st_name == calc_name.split('_')[0]:
                 calc = db[calc_name + f'.{setlist}.1']
 
-                energy = calc.energy_free
+                energy = calc.energy_free / calc.end.natom
                 if low_energy > energy:
                     low_energy = energy
                     main_phase_st = calc.end
@@ -886,8 +886,14 @@ class SimanDefectsAnalyzer():
 
         # блок для расчета энергий формирования дефектов
         vbm, _, gap = self._get_vbm_cbm_simple(self.primitive_bulk_dos_filename)
-        thermo = DefectThermodynamics(defect_entries, chempots=self.chempots, vbm=vbm, band_gap=gap, 
-                                      bulk_dos=self.primitive_bulk_dos_filename, check_compatibility = False)
+        
+        thermo = DefectThermodynamics(defect_entries, 
+                                      chempots=self.chempots, 
+                                      vbm=vbm, 
+                                      band_gap=gap, 
+                                      bulk_dos=self.primitive_bulk_dos_filename, 
+                                      check_compatibility = False)
+        
         eq_fermi = thermo.get_equilibrium_fermi_level(chempots=self.chempots, limit=limits, temperature=temperature) 
         formation_energy_df = thermo.get_formation_energies(limit=limits, fermi_level=eq_fermi)
 
@@ -1512,13 +1518,16 @@ class SimanDefectsAnalyzer():
                 for name, entry in dp.defect_dict.items()   
                 if name in final_defects
             }
-
-        thermo = dp.get_defect_thermodynamics(chempots=self.chempots)
-        thermo.bulk_dos = self.primitive_bulk_dos_filename
-
+            
         vbm, _, gap = self._get_vbm_cbm_simple(self.primitive_bulk_dos_filename)
-        thermo.vbm = vbm
-        thermo.gap = gap
+        thermo = dp.get_defect_thermodynamics(chempots=self.chempots,
+                                              el_refs=self.chempots['elemental_refs'],
+                                              vbm=vbm,
+                                              band_gap=gap,
+                                              bulk_dos=self.primitive_bulk_dos_filename)
+        # thermo.bulk_dos = self.primitive_bulk_dos_filename
+        # thermo.vbm = vbm
+        # thermo.band_gap = gap
 
         self.thermo = thermo
 
