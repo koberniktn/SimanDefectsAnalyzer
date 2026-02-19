@@ -1,4 +1,4 @@
-class SimanDefectsAnalyzer():
+class SmartDefectsAnalyzer():
     def __init__(self, st_name, api_key, 
                  energy_threshold_for_defects=1.5,
                  siman_config='/Users/irinabrodyagina/Desktop/defects_clean/simanrc.py',
@@ -237,7 +237,7 @@ class SimanDefectsAnalyzer():
             # st_pymatgen = self.defect_gen.bulk_supercell
             # st_siman = Structure()                           
             # st_siman = st_siman.update_from_pymatgen(st_pymatgen) 
-            st_siman = self.main_phase['siman_structure'].get_primitive_cell() # по комментам в doped нужен dos примитивной
+            st_siman = self.main_phase['siman_structure'] #.get_primitive_cell() # по комментам в doped нужен dos примитивной
             # проверила - от того примитивная ячейка или суперячейка в dos, результат sevennent_farmation_energies не меняется
             structures_dict[calc_name] = {'st_siman': st_siman, 'params':{}}
             self.siman_runner(base_dir=self.siman_dir_bulk, setlist=setlist, structures_dict=structures_dict)
@@ -836,30 +836,34 @@ class SimanDefectsAnalyzer():
                 pickle.dump(self.defect_gen, f)
 
 
-    def _get_vbm_cbm_simple(self, file):
-        """Простое получение VBM и CBM через NELECT/2 для неполяризованного рачета"""
-
+    def _get_vbm_cbm_simple(self, file, occ_tol=1e-3):
+        """
+        VBM/CBM из eigenvalues по occupancies (все k, все спины).
+        Возвращает (vbm, cbm, eg) в абсолютной энергетической шкале VASP (эВ).
+        """
+        import numpy as np
         from pymatgen.io.vasp import Vasprun
 
-        vasprun = Vasprun(file)
-        nelect = vasprun.parameters['NELECT']
+        vr = Vasprun(file, parse_eigen=True)
+        vbm = -np.inf
+        cbm = np.inf
 
-        # Берем первый спин из словаря
-        spin_key = list(vasprun.eigenvalues.keys())[0]
-        spin_data = vasprun.eigenvalues[spin_key]
+        for spin, arr in vr.eigenvalues.items():
+            energies = arr[:, :, 0]
+            occs = arr[:, :, 1]
 
-        # Берем первый k-point
-        kpoint_data = spin_data[0]
+            occ_val = occs > (1.0 - occ_tol)
+            occ_con = occs < occ_tol
 
-        vbm_band_idx = int(nelect / 2) - 1
-        cbm_band_idx = int(nelect / 2)
+            if occ_val.any():
+                vbm = max(vbm, float(energies[occ_val].max()))
+            if occ_con.any():
+                cbm = min(cbm, float(energies[occ_con].min()))
 
-        vbm_energy, vbm_occup = kpoint_data[vbm_band_idx]
-        cbm_energy, cbm_occup = kpoint_data[cbm_band_idx]
+        if not (vbm < cbm):
+            raise ValueError(f"Не удалось определить корректный gap: vbm={vbm}, cbm={cbm}")
 
-        band_gap = cbm_energy - vbm_energy
-
-        return vbm_energy, cbm_energy, band_gap
+        return vbm, cbm, cbm - vbm
 
 
     def sevennet_formation_energies(self, limits='Li-rich', temperature=300):       
