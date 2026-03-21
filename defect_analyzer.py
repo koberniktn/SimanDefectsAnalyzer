@@ -1,4 +1,4 @@
-class SmartDefectsAnalyzer():
+class SimanDefectsAnalyzer():
     def __init__(self, st_name, api_key, 
                  energy_threshold_for_defects=1.5,
                  siman_config='/Users/irinabrodyagina/Desktop/defects_clean/simanrc.py',
@@ -65,7 +65,7 @@ class SmartDefectsAnalyzer():
         from siman.header import _update_configuration
         import os
 
-        _update_configuration(self.siman_config)
+        _update_configuration(self.siman_config, pfolder=base_dir)
         read_database()
         varsets = read_vasp_sets(project_sets.user_vasp_sets, override_global = 1)
 
@@ -106,7 +106,7 @@ class SmartDefectsAnalyzer():
             from siman.header import _update_configuration
             import os
 
-            _update_configuration(self.siman_config)
+            _update_configuration(self.siman_config, pfolder=base_dir)
             read_database()
             read_vasp_sets(project_sets.user_vasp_sets, override_global = 0)
 
@@ -161,14 +161,29 @@ class SmartDefectsAnalyzer():
             formula = new_formula
         
         return formula
-
     
-    def define_competing_phases(self, extrinsic=None):
+    
+    def define_competing_phases(self, extrinsic=None, energy_above_hull=0.05, host_structure_file=None):
+        from pymatgen.core import Composition, Element, Structure
         from doped.chemical_potentials import CompetingPhases
-        if extrinsic:
-            self.competing_phases = CompetingPhases(self.st_name, extrinsic=extrinsic, api_key=self.api_key)
-            return None
-        self.competing_phases = CompetingPhases(self.st_name, api_key=self.api_key)
+
+        self.competing_phases = CompetingPhases(self.st_name, 
+                                                api_key=self.api_key, 
+                                                extrinsic=extrinsic, 
+                                                energy_above_hull=energy_above_hull)
+        
+        for entry in self.competing_phases.entries:
+            if Composition(self.st_name) == entry.composition and not entry.entry_id:
+                print('Trying read host structure from host_structure_file...')
+                if not host_structure_file:
+                    print('host_structure_file is empty')
+                else:
+                    try:
+                        entry._structure = Structure.from_file("/Users/irinabrodyagina/Desktop/defects_clean/Li2Ta2OCl10/Li2Ta2OCl10_sg2.cif")
+                        entry.data['doped_name'] = entry.data['doped_name'].replace('NA_', '')
+                        print('Success')
+                    except Exception as e:
+                        print(e)
 
     
     def calc_competing_phases(self, setlist='relax_new_3'):
@@ -226,40 +241,43 @@ class SmartDefectsAnalyzer():
         self.siman_runner(base_dir=self.siman_dir_phases, setlist=setlist, structures_dict=structures_dict, calc_type='phase')
     
 
-    def calc_bulk_dos(self, settype, setlist):
+    def calc_bulk_dos(self, settype, dos_setlist=None, sp_setlist=None):
         # from siman.core.structure import Structure
+        import os
+
+        os.makedirs(self.siman_dir_bulk, exist_ok=True)
 
         structures_dict = {}
 
         calc_name = f'{self.st_name}_bulk'
 
-        if settype == 'sp':     
+        if settype == 'sp' and sp_setlist:     
             # st_pymatgen = self.defect_gen.bulk_supercell
             # st_siman = Structure()                           
             # st_siman = st_siman.update_from_pymatgen(st_pymatgen) 
             st_siman = self.main_phase['siman_structure'] #.get_primitive_cell() # по комментам в doped нужен dos примитивной
             # проверила - от того примитивная ячейка или суперячейка в dos, результат sevennent_farmation_energies не меняется
             structures_dict[calc_name] = {'st_siman': st_siman, 'params':{}}
-            self.siman_runner(base_dir=self.siman_dir_bulk, setlist=setlist, structures_dict=structures_dict)
+            self.siman_runner(base_dir=self.siman_dir_bulk, setlist=sp_setlist, structures_dict=structures_dict)
 
-        if settype == 'dos':
+        if settype == 'dos' and dos_setlist and sp_setlist:
             from siman.calc_manage import res_loop
             from siman import header
             from siman.header import _update_configuration
 
-            _update_configuration(self.siman_config)
+            _update_configuration(self.siman_config, pfolder=self.siman_dir_bulk)
 
             # header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
             header.PATH2SHELVE_DBSUP = f'{self.siman_dir_bulk}/calc.gdbm3'
             header.PATH2SHELVE_DB = f'{self.siman_dir_bulk}/only_calc.gdbm3'
             
-            res_loop(calc_name,'sp',1, up='up2')
-            calc = header.db[calc_name + '.sp.1']
+            res_loop(calc_name, sp_setlist, 1, up='up2')
+            calc = header.db[calc_name + f'.{sp_setlist}.1']
             calc.get_file('CHGCAR',  nametype='asoutcar')
             calc.get_file('vasprun.xml',  nametype='asoutcar')
             
-            calc.run(setlist, add = 1, iopt = 'full_chg_nscf', cluster = 'magnus', 
-                params = {'upload_parent_chgcar':1}, input_st=calc.end, savefile='xocl', run=2)
+            calc.run(dos_setlist, add = 1, iopt = 'full_chg_nscf', cluster = 'magnus', 
+                params = {'upload_parent_chgcar':1}, input_st=calc.end, savefile='xoclw', run=2)
 
     
     def update_defects_for_calc(self, clean_charged=True, bulk_supercell=True):
@@ -362,7 +380,7 @@ class SmartDefectsAnalyzer():
         from siman.database import read_database
         from siman.header import _update_configuration
 
-        _update_configuration(self.siman_config)
+        _update_configuration(self.siman_config, pfolder=base_dir)
 
         # header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
         header.PATH2SHELVE_DBSUP = f'{base_dir}/calc.gdbm3'
@@ -422,14 +440,14 @@ class SmartDefectsAnalyzer():
                         os.remove(src_file)
     
 
-    def check_bulk_dos(self, setlist='dos'):
+    def check_bulk_dos(self, dos_setlist='dos'):
         from siman.calc_manage import res_loop
         from siman import header
         from siman.header import db
         from siman.database import read_database
         from siman.header import _update_configuration
 
-        _update_configuration(self.siman_config)
+        _update_configuration(self.siman_config, pfolder=self.siman_dir_bulk)
         read_database()
 
         # header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
@@ -438,11 +456,13 @@ class SmartDefectsAnalyzer():
 
         calc_name = f'{self.st_name}_bulk.ifc'
 
-        res_loop(calc_name, setlist, 1, up='up2')
-        calc = db[str(calc_name) + f'.{setlist}.1']
+        res_loop(calc_name, dos_setlist, 1, up='up2')
+        calc = db[str(calc_name) + f'.{dos_setlist}.1']
         calc.get_file('vasprun.xml', nametype='asoutcar')
+        calc.get_file('WAVECAR', nametype='asoutcar')
 
         self.primitive_bulk_dos_filename = calc.path['xml']
+        # self.wavecar_dos_filename = '/'.join(calc.path['xml'].split('/')[:-1]) + 'WAVECAR'
         
         
     def check_defects(self, setlist='relax_new'):
@@ -571,10 +591,10 @@ class SmartDefectsAnalyzer():
         from siman.database import read_database
         from siman.header import _update_configuration
 
-        _update_configuration(self.siman_config)
-
         base_dir = f'{self.st_name}/dielectric'
         calc_name = f'{self.st_name}_dielectric'
+
+        _update_configuration(self.siman_config, pfolder=base_dir)
 
         # header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
         header.PATH2SHELVE_DBSUP = f'{base_dir}/calc.gdbm3'
@@ -1538,9 +1558,10 @@ class SmartDefectsAnalyzer():
         return dp.defect_dict
         
 
-    def get_formation_energies(self, limit_type='Li-rich', temperature=300):
-        eq_fermi = self.thermo.get_equilibrium_fermi_level(chempots=self.chempots, limit=limit_type, temperature=temperature)
-        formation_energy_df = self.thermo.get_formation_energies(limit=limit_type, fermi_level=eq_fermi)
+    def get_formation_energies(self, limit_type='Li-rich', temperature=300, fermi_level=None):
+        if not fermi_level:
+            fermi_level = self.thermo.get_equilibrium_fermi_level(chempots=self.chempots, limit=limit_type, temperature=temperature)
+        formation_energy_df = self.thermo.get_formation_energies(limit=limit_type, fermi_level=fermi_level)
         self.formation_energy = formation_energy_df
         return formation_energy_df
     
