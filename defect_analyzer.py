@@ -57,6 +57,32 @@ class SimanDefectsAnalyzer():
         self.elements_ionic_radius = {}
 
 
+    @staticmethod
+    def remove_prefix_os(file_path):
+        """
+        Удаляет префикс '1.' с помощью os.path
+        """
+        import os
+
+        directory = os.path.dirname(file_path)
+        old_name = os.path.basename(file_path)
+        
+        if old_name.startswith('1.'):
+            new_name = old_name[2:]
+            new_path = os.path.join(directory, new_name)
+            
+            if os.path.exists(new_path):
+                print(f"File {new_name} is already exist")
+                return False
+            
+            os.rename(file_path, new_path)
+            print(f"Rename: {old_name} -> {new_name}")
+            return new_name
+        else:
+            print(f"File name has not prefix '1.': {old_name}")
+            return old_name
+
+    
     def siman_runner(self, base_dir, setlist, structures_dict, calc_type='defect'):
         from siman.calc_manage import add_loop
         from siman.set_functions import read_vasp_sets
@@ -85,7 +111,7 @@ class SimanDefectsAnalyzer():
                     print(st_dict['params'])
                     read_vasp_sets([(setlist, setlist, st_dict['params'], 'override')])
                     add_loop(calc_name, setlist=setlist, verlist=1,
-                                input_st=st_dict['st_siman'], it_folder=folder, savefile='xocl', run=2)
+                                input_st=st_dict['st_siman'], it_folder=folder, savefile='xocl', run=False)
                 if calc_type == 'defect':
                     add_loop(calc_name, setlist=setlist, verlist=1, params={**st_dict['params']}, 
                                 input_st=st_dict['st_siman'], it_folder=folder, savefile='xocl', run=2)
@@ -188,6 +214,9 @@ class SimanDefectsAnalyzer():
     
     def calc_competing_phases(self, setlist='relax_new_3'):
         from siman.core.structure import Structure
+        import os
+
+        os.makedirs(self.siman_dir_phases, exist_ok=True)
 
         if not self.competing_phases:
             self.define_competing_phases()
@@ -210,6 +239,9 @@ class SimanDefectsAnalyzer():
                             'KPAR': None, 'KGAMMA':'.TRUE.'}
                 
                 magnetization = entry.data.get("summary", {}).get("total_magnetization")
+                if not magnetization:
+                    magnetization = 0
+
                 if magnetization > 0.1:
                     parameters['ISPIN'] = 2  
                     if int(magnetization) > 0:  
@@ -230,7 +262,7 @@ class SimanDefectsAnalyzer():
                     parameters['ISMEAR'] = 0
                     parameters['SIGMA'] = 0.1
                 
-                st_pymatgen = entry.structure
+                st_pymatgen = entry._structure
                 st_siman = Structure()                           
                 st_siman = st_siman.update_from_pymatgen(st_pymatgen) 
                 
@@ -264,6 +296,7 @@ class SimanDefectsAnalyzer():
             from siman.calc_manage import res_loop
             from siman import header
             from siman.header import _update_configuration
+            import os
 
             _update_configuration(self.siman_config, pfolder=self.siman_dir_bulk)
 
@@ -275,6 +308,10 @@ class SimanDefectsAnalyzer():
             calc = header.db[calc_name + f'.{sp_setlist}.1']
             calc.get_file('CHGCAR',  nametype='asoutcar')
             calc.get_file('vasprun.xml',  nametype='asoutcar')
+
+            calc.path['xml'] = SimanDefectsAnalyzer.remove_prefix_os(calc.path['xml'])
+            calc.path['chgcar'] = SimanDefectsAnalyzer.remove_prefix_os(calc.path['chgcar'])
+            calc.path['charge'] = calc.path['chgcar']
             
             calc.run(dos_setlist, add = 1, iopt = 'full_chg_nscf', cluster = 'magnus', 
                 params = {'upload_parent_chgcar':1}, input_st=calc.end, savefile='xoclw', run=2)
@@ -316,6 +353,7 @@ class SimanDefectsAnalyzer():
 
     def calc_defects(self, setlist='relax_new', defects_for_calc=[]):
         from siman.core.structure import Structure 
+        import os
 
         if defects_for_calc:
             print('WARNING: You use manual list of defects')
@@ -324,6 +362,8 @@ class SimanDefectsAnalyzer():
         if not self.defects_for_calc:
             print('defects_for_calc is empty')
             return None
+        
+        os.makedirs(self.siman_dir_defets, exist_ok=True)
         
         structures_dict = {}
 
@@ -401,6 +441,7 @@ class SimanDefectsAnalyzer():
                         if required_files:
                             for file in required_files:
                                 calc.get_file(file, nametype='asoutcar')
+                                SimanDefectsAnalyzer.remove_prefix_os(file)
                     else:
                         print(f'{calc_name} relaxation is unfinish')
                         unfinished_structures.append(calc_name)
@@ -447,6 +488,9 @@ class SimanDefectsAnalyzer():
         from siman.database import read_database
         from siman.header import _update_configuration
 
+        from pathlib import Path
+        import os
+
         _update_configuration(self.siman_config, pfolder=self.siman_dir_bulk)
         read_database()
 
@@ -459,7 +503,18 @@ class SimanDefectsAnalyzer():
         res_loop(calc_name, dos_setlist, 1, up='up2')
         calc = db[str(calc_name) + f'.{dos_setlist}.1']
         calc.get_file('vasprun.xml', nametype='asoutcar')
+        calc.path['xml'] = SimanDefectsAnalyzer.remove_prefix_os(calc.path['xml'])
+
         calc.get_file('WAVECAR', nametype='asoutcar')
+        calc.get_file('WAVECAR')
+
+        folder = os.path.basename(calc.path['xml'])
+        wavecar_file = list(folder.glob("*WAVECAR*"))[0]
+
+        if wavecar_file:
+            calc.path['wavecar'] = SimanDefectsAnalyzer.remove_prefix_os(wavecar_file)
+        else:
+            print('WAVECAR has not been read!')
 
         self.primitive_bulk_dos_filename = calc.path['xml']
         # self.wavecar_dos_filename = '/'.join(calc.path['xml'].split('/')[:-1]) + 'WAVECAR'
