@@ -19,6 +19,7 @@ class SimanDefectsAnalyzer():
         self.input_defects_folder = os.path.join(f'{self.st_name}/{defects_dir}','doped_input')
         
         self.competing_phases = None
+        self.competing_phases_analyser = None
         self.main_phase = {}
         self.elements = None
         self.chempots = None
@@ -87,21 +88,20 @@ class SimanDefectsAnalyzer():
         from siman.calc_manage import add_loop
         from siman.set_functions import read_vasp_sets
         import project_sets
-        from siman.database import read_database
+        from siman.database import read_database, write_database
         from siman.header import _update_configuration
         import os
 
+        os.makedirs(base_dir, exist_ok=True)
+
         _update_configuration(self.siman_config, pfolder=base_dir)
         read_database()
-        varsets = read_vasp_sets(project_sets.user_vasp_sets, override_global = 1)
+        read_vasp_sets(project_sets.user_vasp_sets, override_global = 1)
 
         from siman import header
         # header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
         header.PATH2SHELVE_DBSUP = f'{base_dir}/calc.gdbm3'
         header.PATH2SHELVE_DB = f'{base_dir}/only_calc.gdbm3'
-
-        if not os.path.exists(base_dir):
-            os.makedirs(base_dir)
 
         for calc_name, st_dict in structures_dict.items():
             folder = f'{base_dir}/{calc_name}'
@@ -111,11 +111,13 @@ class SimanDefectsAnalyzer():
                     print(st_dict['params'])
                     read_vasp_sets([(setlist, setlist, st_dict['params'], 'override')])
                     add_loop(calc_name, setlist=setlist, verlist=1,
-                                input_st=st_dict['st_siman'], it_folder=folder, savefile='xocl', run=False)
+                                input_st=st_dict['st_siman'], it_folder=folder, savefile='xocl', run=2)
                 if calc_type == 'defect':
                     add_loop(calc_name, setlist=setlist, verlist=1, params={**st_dict['params']}, 
                                 input_st=st_dict['st_siman'], it_folder=folder, savefile='xocl', run=2)
-                    
+                
+                write_database()
+                
             except Exception as e:
                 print(f"Error {e}")
     
@@ -216,7 +218,7 @@ class SimanDefectsAnalyzer():
         from siman.core.structure import Structure
         import os
 
-        os.makedirs(self.siman_dir_phases, exist_ok=True)
+        # os.makedirs(self.siman_dir_phases, exist_ok=True)
 
         if not self.competing_phases:
             self.define_competing_phases()
@@ -277,7 +279,7 @@ class SimanDefectsAnalyzer():
         # from siman.core.structure import Structure
         import os
 
-        os.makedirs(self.siman_dir_bulk, exist_ok=True)
+        # os.makedirs(self.siman_dir_bulk, exist_ok=True)
 
         structures_dict = {}
 
@@ -311,7 +313,7 @@ class SimanDefectsAnalyzer():
 
             calc.path['xml'] = SimanDefectsAnalyzer.remove_prefix_os(calc.path['xml'])
             calc.path['chgcar'] = SimanDefectsAnalyzer.remove_prefix_os(calc.path['chgcar'])
-            calc.path['charge'] = calc.path['chgcar']
+            # calc.path['charge'] = calc.path['chgcar'] # calc.path['charge'] - используется для определения пути на кластере с CHARGE для зависимых вычислений - не трогем
             
             calc.run(dos_setlist, add = 1, iopt = 'full_chg_nscf', cluster = 'magnus', 
                 params = {'upload_parent_chgcar':1}, input_st=calc.end, savefile='xoclw', run=2)
@@ -363,7 +365,7 @@ class SimanDefectsAnalyzer():
             print('defects_for_calc is empty')
             return None
         
-        os.makedirs(self.siman_dir_defets, exist_ok=True)
+        # os.makedirs(self.siman_dir_defets, exist_ok=True)
         
         structures_dict = {}
 
@@ -661,7 +663,7 @@ class SimanDefectsAnalyzer():
             res = res_loop(calc_name, setlist, 1, up='up2')
             if res != ({}, []):
                     calc = db[str(calc_name) + f'.{setlist}.1']
-                    self.dielectric_filename = calc.path['outcar']
+                    self.dielectric_filename = calc.path['output']
         except Exception as e:
             print(f"Error {e}")
     
@@ -740,6 +742,7 @@ class SimanDefectsAnalyzer():
         
         from doped.chemical_potentials import CompetingPhasesAnalyzer
         cp = CompetingPhasesAnalyzer(composition=self.st_name, entries=self.input_phases_folder)
+        self.competing_phases_analyser = cp
         self.chempots = cp.chempots
         
         return cp.chempots
@@ -851,8 +854,7 @@ class SimanDefectsAnalyzer():
         from tqdm import tqdm
         import os
 
-        if not os.path.exists(self.relaxed_defects_dir):
-            os.makedirs(self.relaxed_defects_dir)
+        os.makedirs(self.relaxed_defects_dir, exist_ok=True)
 
         adapter = AseAtomsAdaptor()
         # sevennet_cal = SevenNetCalculator("7net-0", device='cpu') 
