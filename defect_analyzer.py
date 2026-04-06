@@ -17,6 +17,12 @@ class SimanDefectsAnalyzer():
 
         self.input_phases_folder = os.path.join(f'{self.st_name}/{phases_dir}','doped_input')
         self.input_defects_folder = os.path.join(f'{self.st_name}/{defects_dir}','doped_input')
+
+        self.shakenbreak_folder = os.path.join(f'{self.st_name}/{defects_dir}','ShakeNBreak')
+        self.siman_dir_shakenbreak = os.path.join(self.shakenbreak_folder,'siman_calc')
+
+        self.shakenbreak_poscars_df = None
+        self.shakenbreak_results_df = None
         
         self.competing_phases = None
         self.competing_phases_analyser = None
@@ -46,6 +52,12 @@ class SimanDefectsAnalyzer():
 
         self.defects_for_relax_checker = []
         self.defects_unfinished_relax = []
+
+        self.defects_for_calc_shakenbreak = []
+        self.defects_for_relax_checker_shakenbreak = []
+        self.defects_unfinished_relax_shakenbreak = []
+        self.calculated_defects_shakenbreak = []
+
         self.phases_for_checker = []
         self.calculated_phases = []
 
@@ -95,13 +107,14 @@ class SimanDefectsAnalyzer():
         os.makedirs(base_dir, exist_ok=True)
 
         _update_configuration(self.siman_config, pfolder=base_dir)
-        read_database()
-        read_vasp_sets(project_sets.user_vasp_sets, override_global = 1)
 
         from siman import header
         # header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
         header.PATH2SHELVE_DBSUP = f'{base_dir}/calc.gdbm3'
         header.PATH2SHELVE_DB = f'{base_dir}/only_calc.gdbm3'
+
+        read_database()
+        read_vasp_sets(project_sets.user_vasp_sets, override_global = 1)
 
         for calc_name, st_dict in structures_dict.items():
             folder = f'{base_dir}/{calc_name}'
@@ -135,13 +148,14 @@ class SimanDefectsAnalyzer():
             import os
 
             _update_configuration(self.siman_config, pfolder=base_dir)
-            read_database()
-            read_vasp_sets(project_sets.user_vasp_sets, override_global = 0)
 
             from siman import header
             # header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
             header.PATH2SHELVE_DBSUP = f'{base_dir}/calc.gdbm3'
             header.PATH2SHELVE_DB = f'{base_dir}/only_calc.gdbm3'
+
+            read_database()
+            read_vasp_sets(project_sets.user_vasp_sets, override_global = 0)
 
             for calc_name in self.defects_unfinished_relax:
                 try:    
@@ -494,11 +508,12 @@ class SimanDefectsAnalyzer():
         import os
 
         _update_configuration(self.siman_config, pfolder=self.siman_dir_bulk)
-        read_database()
 
         # header.CLUSTERS['razor128']['homepath'] = '/home/t.kobernik/'
         header.PATH2SHELVE_DBSUP = f'{self.siman_dir_bulk}/calc.gdbm3'
         header.PATH2SHELVE_DB = f'{self.siman_dir_bulk}/only_calc.gdbm3'
+
+        read_database()
 
         calc_name = f'{self.st_name}_bulk.ifc'
 
@@ -560,6 +575,186 @@ class SimanDefectsAnalyzer():
                 self.supercell_bulk_sp_filename = f'{self.input_defects_folder}/{self.st_name}_bulk_supercell/vasp_std/vasprun.xml'
             
             return calculated_structures, unfinished_structures
+    
+
+    def shakenbreak_generator(self, output_path=None, defect_gen=None):
+        from shakenbreak.input import Distortions
+        import os 
+
+        if not defect_gen:
+            defect_gen = self.defect_gen
+        
+        if not output_path:
+            output_path = self.shakenbreak_folder
+
+        distortions = Distortions(defect_gen)  
+        defects_dict, metadata = distortions.write_vasp_files(output_path=output_path)
+    
+
+    def prepare_shakenbreak_defects_list(self, defects_list):
+        import os
+        from pathlib import Path
+        import pandas as pd
+
+        if not defects_list:
+            defects_list = self.defects_for_calc_shakenbreak
+        
+        root_dir = Path(self.shakenbreak_folder)
+        all_out = []
+
+        for def_name in defects_list:
+            defect_dirs = [p for p in root_dir.rglob(def_name) if p.is_dir()]
+
+            if not defect_dirs:
+                continue
+
+            for defect_dir in defect_dirs:
+                for sub in defect_dir.rglob("*"):
+                    if not sub.is_dir():
+                        continue
+
+                    file_path = None
+                    for f in sub.rglob("*"):
+                        if 'POSCAR' in str(f):
+                            file_path = f
+                    if file_path is None:
+                        continue
+
+                    calc_name = def_name + '_' + str(file_path).split('/')[-2]
+
+                    rec = {
+                        "defect": def_name,
+                        "defect_root": str(defect_dir),
+                        "dir": str(sub),
+                        "poscar_path": str(file_path),
+                        "calc_name": calc_name
+                    }
+                    all_out.append(rec)
+
+        df = pd.DataFrame([{k: v for k, v in r.items()} for r in all_out])
+        df.to_csv(f'{self.shakenbreak_folder}/all_poscars_paths.csv')
+        self.shakenbreak_poscars_df = df
+    
+
+    def calc_defects_shakenbreak(self, setlist, defects_for_calc=None):
+        from siman.core.structure import Structure 
+        from siman.inout import read_poscar
+        import os
+
+        if defects_for_calc:
+            print('WARNING: You use manual list of defects')
+
+        if not defects_for_calc:
+            defects_for_calc = self.defects_for_calc_shakenbreak
+        
+        if not defects_for_calc:
+            print('defects_for_calc is empty')
+            return None
+        
+        if self.shakenbreak_poscars_df is None:
+            print('self.shakenbreak_poscars_df is empty\nPlease, run the ' \
+            'shakenbreak_generator() and prepare_shakenbreak_defects_list() functions')
+        
+        base_dir = self.siman_dir_shakenbreak
+        os.makedirs(base_dir, exist_ok=True)
+        
+        structures_dict = {}
+
+        for row in self.shakenbreak_poscars_df.itertuples(index=False):
+            if row.defect in defects_for_calc:
+                st_siman = Structure()
+                st_siman  = read_poscar(st_siman, row.poscar_path)
+
+                structures_dict[row.calc_name] = {'st_siman': st_siman, 'params': {'charge': float(row.defect.split('_')[-1])}}
+                self.defects_for_relax_checker_shakenbreak.append(row.calc_name)
+                
+        self.siman_runner(base_dir=base_dir, setlist=setlist, structures_dict=structures_dict)
+    
+
+    def check_defects_shakebreak(self, setlist):
+        import os
+        import shutil
+
+        base_dir = self.shakenbreak_folder
+
+        calculated_structures, unfinished_structures = self.siman_checker(base_dir=base_dir, setlist=setlist, 
+                                                   structures_list=self.defects_for_relax_checker_shakenbreak, required_files=['vasprun.xml', 'CHGCAR'])
+        
+        if calculated_structures:
+            self.defects_for_relax_checker_shakenbreak = list(set(self.defects_for_relax_checker_shakenbreak) - set(calculated_structures) - set(unfinished_structures))
+            calculated_structures = [st.replace('.if', '') for st in calculated_structures]
+            self.calculated_defects_shakenbreak = list(set(self.calculated_defects_shakenbreak + calculated_structures))
+            self.defects_unfinished_relax_shakenbreak = list(set(self.defects_unfinished_relax_shakenbreak + unfinished_structures))
+            
+        return calculated_structures, unfinished_structures
+    
+
+    def extract_energies_shakenbreak(self, setlist, file_name=None):
+        import pandas as pd
+        from siman import header
+        from siman.database import read_database
+        from siman.header import _update_configuration
+        from siman.calc_manage import res_loop
+
+        base_dir = self.siman_dir_shakenbreak
+
+        if not self.calculated_defects_shakenbreak:
+            print('self.calculated_defects_shakenbreak is empty')
+            return None
+
+        _update_configuration(self.siman_config, pfolder=base_dir)
+
+        header.PATH2SHELVE_DBSUP = f'{base_dir}/calc.gdbm3'
+        header.PATH2SHELVE_DB = f'{base_dir}/only_calc.gdbm3'
+
+        read_database()
+
+        rows_out = []
+
+        for row in self.shakenbreak_poscars_df.itertuples(index=False):
+            if row.calc_name in self.calculated_defects_shakenbreak:
+                res_loop(row.calc_name, setlist, 1, up='up2')
+                calc = header.db[f'{row.calc_name}.{setlist}.1']
+                energy = calc.energy_free
+
+                rows_out.append({
+                    'calc_name': row.calc_name,
+                    'energy': energy,
+                    'poscar_path': row.poscar_path,
+                })
+
+        df_res = pd.DataFrame(rows_out)
+
+        df_res['defect'] = df_res['poscar_path'].apply(
+            lambda x: x.split('/')[-3]
+        )
+
+        if not file_name:
+            file_name = f'{self.shakenbreak_folder}/result.csv'
+        
+        self.shakenbreak_results_df = df_res
+        df_res.to_csv(file_name)
+
+    
+    def find_minimum_shakenbreak(self, update_defet_gen=True):
+        from pymatgen.core import Structure as Structure_pym
+
+        if self.shakenbreak_results_df is None:
+            print('self.shakenbreak_results_df is empty')
+
+        idx_min = self.shakenbreak_results_df.groupby('defect')['energy'].idxmin()
+        min_energy_rows = self.shakenbreak_results_df.loc[idx_min].reset_index(drop=True)
+
+        print("Defects with minimum energy:")
+        print(min_energy_rows[['defect', 'energy', 'calc_name']])
+
+        if update_defet_gen:
+            for row in min_energy_rows.itertuples(index=False):
+                st_pym = Structure_pym.from_file(row.poscar_path)
+                self.defect_gen.defect_entries[row.defect].defect_supercell = st_pym #проверить!!!!
+                self.defect_gen.defect_entries[row.defect].defect_supercell._properties['shakenbreak_configure'] = row.calc_name
+        
+        return min_energy_rows
     
 
     def find_main_phase(self, setlist='relax_new_3'):
@@ -721,6 +916,42 @@ class SimanDefectsAnalyzer():
             total_tensor = optic_tensor + ionic_tensor
         
         return optic_tensor, ionic_tensor, total_tensor
+    
+
+    def read_dielectric_tensors_as_AMSET(self, filename):
+        import numpy as np
+        
+        with open(filename, 'r') as f:
+            lines = f.readlines()
+
+        found_blocks = 0
+        tensors = []
+
+        for i, line in enumerate(lines):
+            if "MACROSCOPIC STATIC DIELECTRIC TENSOR" in line:
+                tensor_block = lines[i+2:i+5]
+                tensor = []
+
+                for l in tensor_block:
+                    tensor.append([])
+                    for x in l.split():
+                        tensor[-1].append(round(float(x), 6))
+                tensor = np.array(tensor, dtype=np.float64)
+                tensors.append(tensor)
+                found_blocks += 1
+
+                if found_blocks == 2:
+                    break
+
+        if found_blocks < 2:
+            raise ValueError("File has to contain two blocks of dielectric tensors.")
+
+        high_freq_dielectric = tensors[0]
+        static_dielectric = tensors[1] + tensors[0]
+
+        self.dielectric = static_dielectric
+
+        return high_freq_dielectric, static_dielectric
     
 
     def determine_elements(self):
