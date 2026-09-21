@@ -36,12 +36,12 @@ class SimanDefectsAnalyzer():
         self.sevennet_formation_energy_df  = None
         self.energy_threshold_for_defects = energy_threshold_for_defects # eV
 
-        self.frenkel_defects = None
-        self.schottky_defects = None
+        self.frenkel_defects = {}
+        self.schottky_defects = {}
         self.frenkel_defects_prerelax = None
         self.schottky_defects_prerelax = None
 
-        self.another_defects = None
+        self.another_defects = {}
 
         self.dp = None #DefectParser object
 
@@ -1317,8 +1317,8 @@ class SimanDefectsAnalyzer():
             vacancies_list = best_defects[element]['best_vac']['entry'].equivalent_supercell_sites
             interstitials_list = best_defects[element]['best_int']['entry'].equivalent_supercell_sites
 
-            multiplicity = min(best_defects[element]['best_vac']['entry'].defect.multiplicity,
-                               best_defects[element]['best_int']['entry'].defect.multiplicity,)
+            # multiplicity = min(best_defects[element]['best_vac']['entry'].defect.multiplicity,
+            #                    best_defects[element]['best_int']['entry'].defect.multiplicity,) # old version
 
             n1, n2 = len(vacancies_list), len(interstitials_list)
             dist_matrix = np.zeros((n1, n2))
@@ -1330,6 +1330,16 @@ class SimanDefectsAnalyzer():
             max_idx = np.unravel_index(np.argmax(dist_matrix), dist_matrix.shape)
             max_dist = dist_matrix[max_idx]
             print(f'Find Frenkel with distance {max_dist}')
+
+            tol = 1e-6
+            pairs = np.argwhere(np.isclose(dist_matrix, max_dist, atol=tol))
+            multiplicity = len(pairs) #new version
+            multiplicity_old = min(best_defects[element]['best_vac']['entry'].defect.multiplicity,
+                                best_defects[element]['best_int']['entry'].defect.multiplicity,)
+
+            print('=== Multiplicity Testing ===')
+            print(f'New vertion: multiplicity = {multiplicity}')
+            print(f'Old vertion: multiplicity = {multiplicity_old}')
 
             vac = vacancies_list[max_idx[0]]
             inter = interstitials_list[max_idx[1]]
@@ -1524,7 +1534,8 @@ class SimanDefectsAnalyzer():
 
             schottky_name = 'schot_'
             for dict_info in combination:
-                schottky_name = schottky_name + f'{dict_info['element']}{dict_info['count']}'
+                # schottky_name = schottky_name + f'{dict_info['element']}{dict_info['count']}'
+                schottky_name += f"{dict_info['element']}{dict_info['count']}"
 
             struct_with_schottky._properties['ref_site'] = nearest_sites['ref_site']
             struct_with_schottky._properties['all_sites'] = vacancies_for_remove
@@ -1537,6 +1548,126 @@ class SimanDefectsAnalyzer():
         self.schottky_defects = structures_with_Schottky
 
         return structures_with_Schottky, vacancies, combinations
+    
+
+    def create_another_defects(self, another_defect_name, charge, 
+                                first_name, second_name, elements_first=None, elements_second=None, 
+                                distance_mode='max'):
+        '''
+        Создает комплексный дефект из любой комбинации двух базовых дефектов: вакансия/межузельник/замещение.
+
+        По умолчанию находятся дефекты на максимальном расстоянии друг от друга, посредством параметра distance_mode 
+        можно изменить на нахождение минимального расстояния между дефектами.
+
+        INPUTS:
+        - another_defect_name (str) - полное название создаваемого дефекта, должно содерржать в конце заряд, like 'Li_i+v_Li_0'
+
+        - charge (int) - заряд дефекта
+
+        - first_name, second_name (str) - имена первого и второго дефекта, соответствующих ключам из self.defect_gen
+                                            !!! Порядок дефектов важен, не путать при задании последующих параметров !!!
+        
+        - elements_first, elements_second (dict) - словари с ключами 'del', 'add' - строками задаем, какие элемменты надо удалить или добавить 
+
+        - distance_mode (str) - показывает, на максимальном или минимальном удалении друг от друга располагаем дефекты 
+                                (принимает значения 'max' или 'min')
+
+        '''
+
+        from pymatgen.core.periodic_table import Specie
+        from pymatgen.core import Element
+        import numpy as np
+        from doped.core import Substitution
+        from doped.core import Interstitial
+        from doped.core import Vacancy
+
+        if elements_first is None:
+            elements_first = {'add': None, 'del': None}
+        if elements_second is None:
+            elements_second = {'add': None, 'del': None}
+
+        first = self.defect_gen[first_name]
+        second = self.defect_gen[second_name]
+
+        first_list = first.equivalent_supercell_sites
+        second_list = second.equivalent_supercell_sites
+
+        n1, n2 = len(first_list), len(second_list)
+        dist_matrix = np.zeros((n1, n2))
+
+        for i, s1 in enumerate(first_list):
+            for j, s2 in enumerate(second_list):
+                dist_matrix[i, j] = s1.distance(s2)
+
+        if distance_mode == 'max':
+            idx = np.unravel_index(np.argmax(dist_matrix), dist_matrix.shape)
+        elif distance_mode == 'min':
+            idx = np.unravel_index(np.argmin(dist_matrix), dist_matrix.shape)
+        else:
+            raise ValueError("distance_mode must be 'max' or 'min'")
+
+        dist = dist_matrix[idx]
+
+        first_site = first_list[idx[0]]
+        second_site = second_list[idx[1]]
+        print (f'first site: {first_site.frac_coords}, second site: {second_site.frac_coords}')
+
+        tol = 1e-6
+        pairs = np.argwhere(np.isclose(dist_matrix, dist, atol=tol))
+
+        print(f"Target distance: {dist}")
+        print(f"Number of pairs with this distance: {len(pairs)}")
+
+        def apply_defect(host_structure, defect_type, defect, site, element_add=None):
+            '''
+            Вспомогательная функция, которая создает дефект в host структуре в соотвествие с типом этого дефекта.
+            
+            defect_type (str):
+                - vac (вакансия)
+                - inter (межузельник)
+                - subst (замещение)
+            '''
+
+            if defect_type in ('vac', 'subst'):
+                SimanDefectsAnalyzer.remove_atom_by_coords(host_structure, site.frac_coords)
+            if defect_type in ('inter', 'subst') and element_add is not None:
+                inter_oxi = defect.oxi_state
+                specie = Specie(element_add, oxidation_state=inter_oxi)
+                host_structure.append(specie, site.frac_coords, coords_are_cartesian=False)
+        
+        struct_with_defect = SimanDefectsAnalyzer.deepcopy_pymatgen_structure(self.defect_gen.bulk_supercell)
+        element_changes = {}
+
+        for defect, site, elements_set in [(first, first_site, elements_first), (second, second_site, elements_second)]:
+            if isinstance(defect.defect, Vacancy):
+                defect_type = 'vac'
+            elif isinstance(defect.defect, Interstitial):
+                defect_type = 'inter'
+            elif isinstance(defect.defect, Substitution):
+                defect_type = 'subst'
+            
+            apply_defect(struct_with_defect, defect_type, defect.defect, site, element_add=elements_set['add'])
+
+            for key, el in elements_set.items():
+                print(key, el)
+                if el is not None:
+                    if Element(el) not in element_changes.keys():
+                        element_changes[Element(el)] = 0
+                    if key == 'del':
+                        element_changes[Element(el)] = element_changes[Element(el)] - 1
+                    elif key == 'add':
+                        element_changes[Element(el)] = element_changes[Element(el)] + 1
+            
+        print('element_changes:   ', element_changes)
+
+        struct_with_defect._properties['multiplicity'] = len(pairs)
+        struct_with_defect._properties['ref_site'] = first_site
+        struct_with_defect._properties['all_sites'] = [first_site, second_site]
+        struct_with_defect._properties['element_changes'] = element_changes
+
+        self.another_defects[another_defect_name] = {}
+        self.another_defects[another_defect_name]['structure'] = struct_with_defect
+        self.another_defects[another_defect_name]['params'] = {'charge': float(charge)}
     
 
     def frenkel_schottky_defects_prerelax(self):
@@ -1804,7 +1935,7 @@ class SimanDefectsAnalyzer():
                                 bulk_path=self.primitive_bulk_dos_filename, bulk_band_gap_vr=self.primitive_bulk_dos_filename)
 
     
-    def get_defect_thermodynamics(self, update_dp=False, finall_filter=False, setlist='relax_new_3'):
+    def get_defect_thermodynamics(self, update_dp=False, finall_filter=False, setlist='relax_new_3', gap=None):
         import copy 
 
         if not self.dp or update_dp:
@@ -1830,8 +1961,12 @@ class SimanDefectsAnalyzer():
                 for name, entry in dp.defect_dict.items()   
                 if name in final_defects
             }
-            
-        vbm, _, gap = self._get_vbm_cbm_simple(self.primitive_bulk_dos_filename)
+
+        vbm, _, gap_band = self._get_vbm_cbm_simple(self.primitive_bulk_dos_filename)
+        if not gap:
+            gap = gap_band
+        print(gap)
+
         thermo = dp.get_defect_thermodynamics(chempots=self.chempots,
                                               el_refs=self.chempots['elemental_refs'],
                                               vbm=vbm,
